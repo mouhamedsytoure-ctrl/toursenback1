@@ -21,9 +21,11 @@ class AdminController extends Controller
         );
     }
 
+    // "loyers" (et non "paiements") : c'est le nom de module reellement
+    // verifie par PaiementController (confirmer/annuler/renvoyer un recu).
     private const MODULES = [
         'immeubles', 'logements', 'contrats', 'locataires',
-        'paiements', 'reclamations', 'terrains', 'medias',
+        'loyers', 'reclamations', 'terrains', 'medias',
         'transferts', 'baremes', 'envois',
     ];
 
