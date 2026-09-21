@@ -11,7 +11,7 @@ class RecuDisponible extends Notification
 {
     use Queueable;
 
-    public function __construct(public Paiement $paiement)
+    public function __construct(public Paiement $paiement, public ?string $recuPdf = null)
     {
     }
 
@@ -30,13 +30,20 @@ class RecuDisponible extends Notification
         $frontend = rtrim(config('app.frontend_url'), '/');
         $lien = $frontend . '/espace?tab=paiements&paiement=' . $paiement->id;
 
-        return (new MailMessage)
+        $message = (new MailMessage)
             ->subject('Votre reçu de loyer est disponible — SITS')
             ->greeting('Bonjour' . ($nom !== '' ? ' ' . $nom : '') . ',')
             ->line("Votre paiement de loyer pour {$periodeLabel} ({$montant} FCFA) a bien été enregistré.")
-            ->line('Votre reçu est disponible dès maintenant dans votre espace locataire.')
+            ->line('Votre reçu est également disponible à tout moment dans votre espace locataire.')
             ->action('Voir mon reçu', $lien)
             ->line("Si le bouton ne fonctionne pas, connectez-vous simplement sur l'application et rendez-vous dans l'onglet \"Paiements\".");
+
+        if ($this->recuPdf !== null) {
+            $message->line('Vous trouverez votre reçu en pièce jointe.')
+                ->attachData($this->recuPdf, 'recu.pdf', ['mime' => 'application/pdf']);
+        }
+
+        return $message;
     }
 
     private function moisFr(?string $periode): string

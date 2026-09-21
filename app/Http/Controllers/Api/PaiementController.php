@@ -158,8 +158,20 @@ class PaiementController extends Controller
             return false;
         }
 
+        // La generation du PDF est isolee dans son propre try/catch : si elle
+        // echoue, on envoie quand meme l'email avec le lien (comme avant)
+        // plutot que de bloquer toute la notification.
+        $recuPdf = null;
         try {
-            Notification::route('mail', $email)->notify(new RecuDisponible($paiement));
+            $recuPdf = Pdf::loadView('paiements.quittance', $this->construireDonneesQuittance($paiement))
+                ->setPaper('a4')
+                ->output();
+        } catch (\Throwable $e) {
+            Log::warning("Echec generation PDF du reçu pour le paiement {$paiement->id}: " . $e->getMessage());
+        }
+
+        try {
+            Notification::route('mail', $email)->notify(new RecuDisponible($paiement, $recuPdf));
         } catch (\Throwable $e) {
             Log::warning("Echec envoi email de reçu pour le paiement {$paiement->id}: " . $e->getMessage());
             return false;
@@ -175,6 +187,16 @@ class PaiementController extends Controller
     public function quittance(Request $request, Paiement $paiement)
     {
         $this->autoriserAccesPaiement($request, $paiement);
+
+        return Pdf::loadView('paiements.quittance', $this->construireDonneesQuittance($paiement))
+            ->setPaper('a4')
+            ->stream('quittance_' . $paiement->id . '.pdf');
+    }
+
+    // Donnees pour le template paiements.quittance, partagees entre le
+    // telechargement (quittance()) et la piece jointe du mail de reçu.
+    private function construireDonneesQuittance(Paiement $paiement): array
+    {
         $paiement->load('contrat.locataire', 'contrat.logement.immeuble');
         $c  = $paiement->contrat;
         $lg = $c?->logement;
@@ -190,7 +212,7 @@ class PaiementController extends Controller
         $dateObj = $paiement->date_paiement ?? $paiement->created_at;
         $date = $dateObj ? \Illuminate\Support\Carbon::parse($dateObj)->format('d/m/Y') : now()->format('d/m/Y');
 
-        $data = [
+        return [
             'logo'    => public_path('logo-toursen.jpeg'),
             'nom'     => $nom,
             'adresse' => $adresse,
@@ -200,10 +222,6 @@ class PaiementController extends Controller
             'date'    => $date,
             'ville'   => $im?->ville ?: 'Dakar',
         ];
-
-        return Pdf::loadView('paiements.quittance', $data)
-            ->setPaper('a4')
-            ->stream('quittance_' . $paiement->id . '.pdf');
     }
 
     // "2026-06" -> "JUIN 2026"

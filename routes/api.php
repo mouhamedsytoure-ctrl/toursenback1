@@ -93,6 +93,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/contrats/{contrat}/resilier', [ContratController::class, 'resilier']);
     Route::put('/contrats/{contrat}/bloquer', [ContratController::class, 'bloquer']);
     Route::put('/contrats/{contrat}/archiver', [ContratController::class, 'archiver']);
+    Route::put('/contrats/{contrat}/renouveler', [ContratController::class, 'renouveler']);
     Route::post('/contrats/{contrat}/reinitialiser-acces', [ContratController::class, 'reinitialiserAcces']);
 
     // Modifier son propre profil (email / mot de passe / nom / telephone)
