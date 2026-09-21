@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Paiement;
 use App\Notifications\RecuDisponible;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
 use Barryvdh\DomPDF\Facade\Pdf;
 
@@ -107,7 +108,7 @@ class PaiementController extends Controller
         $paiement->load('contrat.locataire', 'contrat.logement.immeuble');
 
         return response()->json([
-            'agence'        => 'Toursen Immobilier',
+            'agence'        => 'SITS SUARL',
             'numero'        => $paiement->recu_numero,
             'date'          => $paiement->date_paiement,
             'locataire'     => $paiement->contrat->locataire->name,
@@ -144,7 +145,10 @@ class PaiementController extends Controller
 
     // Envoie la notification "reçu disponible" vers le VRAI email de contact
     // du locataire (Contrat::preneur_email), jamais vers son identifiant de
-    // connexion. Retourne false si aucun email de contact n'est enregistré.
+    // connexion. Retourne false si aucun email de contact n'est enregistre OU
+    // si l'envoi echoue (panne Resend, domaine pas encore verifie...) — dans
+    // tous les cas le paiement lui-meme reste enregistre, un souci d'email
+    // ne doit jamais faire planter la confirmation du paiement.
     private function envoyerNotificationRecuSiPossible(Paiement $paiement): bool
     {
         $paiement->load('contrat');
@@ -154,7 +158,12 @@ class PaiementController extends Controller
             return false;
         }
 
-        Notification::route('mail', $email)->notify(new RecuDisponible($paiement));
+        try {
+            Notification::route('mail', $email)->notify(new RecuDisponible($paiement));
+        } catch (\Throwable $e) {
+            Log::warning("Echec envoi email de reçu pour le paiement {$paiement->id}: " . $e->getMessage());
+            return false;
+        }
 
         $paiement->recu_envoye_at = now();
         $paiement->save();

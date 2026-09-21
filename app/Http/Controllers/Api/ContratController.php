@@ -150,7 +150,7 @@ class ContratController extends Controller
         ], 201);
     }
 
-    // GET /api/contrats/{contrat}/texte  -> VRAI contrat Toursen, rempli automatiquement
+    // GET /api/contrats/{contrat}/texte  -> VRAI contrat SITS SUARL, rempli automatiquement
     public function texte(Contrat $contrat)
     {
         $contrat->load('logement.immeuble');
@@ -182,15 +182,15 @@ class ContratController extends Controller
             ? max(1, $contrat->date_debut->diffInMonths($contrat->date_fin)) : 12;
 
         $texte = <<<TXT
-TOURSEN IMMOBILIER
+SITS SUARL
 Rue 13x12 Medina, Dakar, Senegal
-Tel : 33 882 27 28 / 77 566 03 77   -   Email : toursen.immo@gmail.com
+Tel : 33 882 27 28 / 77 566 03 77   -   Email : sitssuarl@gmail.com
 
 CONTRAT DE LOCATION
 
 ENTRE LES SOUSSIGNES :
 
-Toursen Immobilier, represente par Djibril TIMERA, ci-apres denomme le bailleur,
+SITS SUARL, represente par Djibril TIMERA, ci-apres denomme le bailleur,
 D'une part,
 
 ET
@@ -199,7 +199,7 @@ ET
 D'autre part,
 
 Il a ete arrete et convenu ce qui suit :
-Le Bailleur Toursen Immobilier donne en location,
+Le Bailleur SITS SUARL donne en location,
 Le Preneur {$nom} qui accepte,
 Les locaux dont la designation suit :
 
@@ -284,7 +284,7 @@ Fait a Dakar, le {$debut}.
 
 
 LE BAILLEUR                                                  LE PRENEUR
-Toursen Immobilier                                          {$nom}
+SITS SUARL                                                   {$nom}
 Djibril TIMERA
 TXT;
 
@@ -330,6 +330,33 @@ TXT;
     {
         abort_unless($this->peutGerer($request, 'update'), 403);
         $contrat->update(['archived_at' => now()]);
+        return response()->json($contrat->fresh());
+    }
+
+    /**
+     * PUT /api/contrats/{contrat}/renouveler
+     * Prolonge un contrat arrivant a echeance sans creer un nouveau compte :
+     * le locataire garde le meme login et le meme historique de paiements.
+     * Seule la date de fin (et, si besoin, le loyer/la caution) change.
+     */
+    public function renouveler(Request $request, Contrat $contrat)
+    {
+        abort_unless($this->peutGerer($request, 'update'), 403);
+        abort_if($contrat->archived_at, 422, 'Ce contrat est archive.');
+        abort_unless($contrat->statut === 'actif', 422, 'Seul un contrat actif peut etre renouvele.');
+
+        $data = $request->validate([
+            'date_fin'      => ['required', 'date', 'after:' . $contrat->date_fin->toDateString()],
+            'montant_loyer' => ['nullable', 'numeric', 'min:0'],
+            'caution'       => ['nullable', 'numeric', 'min:0'],
+        ]);
+
+        $contrat->update([
+            'date_fin'      => $data['date_fin'],
+            'montant_loyer' => $data['montant_loyer'] ?? $contrat->montant_loyer,
+            'caution'       => $data['caution'] ?? $contrat->caution,
+        ]);
+
         return response()->json($contrat->fresh());
     }
 
