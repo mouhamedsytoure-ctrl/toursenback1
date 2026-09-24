@@ -27,7 +27,7 @@
   <h2 class="titre">CONTRAT DE LOCATION</h2>
 
   <p><span class="b">Entre les soussignés :</span></p>
-  <p><span class="b">SITS SUARL</span> représenté par <span class="b">Djibril TIMERA</span>, ci-après dénommé, le bailleur,</p>
+  <p><span class="b">SITS SUARL</span> représenté par <span class="b">Daouda Sikhou TIMERA</span>, ci-après dénommé, le bailleur,</p>
   <p><span class="b">D'une part,</span></p>
   <p><span class="b">ET</span></p>
   <p>{{ $civ }} <span class="b">{{ $nom }}</span>, ci-après dénommé le preneur,</p>
@@ -82,7 +82,7 @@
 
   <table class="sign">
     <tr>
-      <td style="text-align:center;"><span class="b">LE BAILLEUR</span><br><br>SITS SUARL<br>Djibril TIMERA</td>
+      <td style="text-align:center;"><span class="b">LE BAILLEUR</span><br><br>SITS SUARL<br>Daouda Sikhou TIMERA</td>
       <td style="text-align:center;"><span class="b">LE PRENEUR</span><br><i>Précédé de la mention "lu et approuvé"</i><br><br>{{ $nom }}</td>
     </tr>
   </table>

@@ -190,7 +190,7 @@ CONTRAT DE LOCATION
 
 ENTRE LES SOUSSIGNES :
 
-SITS SUARL, represente par Djibril TIMERA, ci-apres denomme le bailleur,
+SITS SUARL, represente par Daouda Sikhou TIMERA, ci-apres denomme le bailleur,
 D'une part,
 
 ET
@@ -285,7 +285,7 @@ Fait a Dakar, le {$debut}.
 
 LE BAILLEUR                                                  LE PRENEUR
 SITS SUARL                                                   {$nom}
-Djibril TIMERA
+Daouda Sikhou TIMERA
 TXT;
 
         return response()->json(['contrat_id' => $contrat->id, 'texte' => $texte]);
