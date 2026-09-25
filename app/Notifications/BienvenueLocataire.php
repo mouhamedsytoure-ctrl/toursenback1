@@ -15,6 +15,7 @@ class BienvenueLocataire extends Notification
         public string $emailConnexion,
         public string $motDePasse,
         public ?string $contratPdf = null,
+        public bool $dejaLocataire = false,
     ) {
     }
 
@@ -28,10 +29,19 @@ class BienvenueLocataire extends Notification
         $frontend = rtrim(config('app.frontend_url'), '/');
 
         $message = (new MailMessage)
-            ->subject('Bienvenue chez SITS — votre espace locataire est prêt')
-            ->greeting('Bonjour ' . $this->nom . ',')
-            ->line("Votre compte locataire vient d'être créé sur l'application SITS.")
-            ->line("Depuis votre espace, vous pouvez à tout moment : consulter votre contrat, suivre vos paiements de loyer et télécharger vos reçus, et envoyer une réclamation à votre agence.")
+            ->subject($this->dejaLocataire
+                ? 'Votre espace locataire SITS est prêt'
+                : 'Bienvenue chez SITS — votre espace locataire est prêt')
+            ->greeting('Bonjour ' . $this->nom . ',');
+
+        if ($this->dejaLocataire) {
+            $message->line("Votre agence SITS passe désormais par cette application pour le suivi de votre location : loyers, quittances et documents.")
+                ->line("Un espace personnel vient d'être créé pour vous, avec l'historique de votre location.");
+        } else {
+            $message->line("Votre compte locataire vient d'être créé sur l'application SITS.");
+        }
+
+        $message->line("Depuis votre espace, vous pouvez à tout moment : consulter votre contrat, suivre vos paiements de loyer et télécharger vos reçus, et envoyer une réclamation à votre agence.")
             ->action('Me connecter', $frontend)
             ->line('Vos identifiants de connexion :')
             ->line("Identifiant : **{$this->emailConnexion}**")

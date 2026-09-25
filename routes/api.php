@@ -85,6 +85,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/contrats', [ContratController::class, 'index']);
     Route::get('/contrats/{contrat}', [ContratController::class, 'show']);
     Route::post('/contrats', [ContratController::class, 'store']);
+    Route::post('/contrats/deja-present', [ContratController::class, 'storeExistant']);
     Route::get('/contrats/{contrat}/texte', [ContratController::class, 'texte']);
     Route::put('/contrats/{contrat}/resilier', [ContratController::class, 'resilier']);
     Route::put('/contrats/{contrat}/bloquer', [ContratController::class, 'bloquer']);

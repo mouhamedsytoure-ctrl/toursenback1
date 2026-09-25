@@ -134,6 +134,72 @@ class ContratController extends Controller
         ], 201);
     }
 
+    // enregistre un locataire qui occupe deja son logement avant l'application :
+    // formulaire court, pas de contrat PDF joint, email different (pas "bienvenue, nouveau contrat")
+    public function storeExistant(Request $request)
+    {
+        abort_unless($this->peutGerer($request, 'create'), 403);
+
+        $data = $request->validate([
+            'preneur_nom'    => ['required', 'string', 'max:255'],
+            'preneur_prenom' => ['nullable', 'string', 'max:255'],
+            'preneur_email'  => ['required', 'email'],
+            'logement_id'    => ['required', 'exists:logements,id'],
+            'date_debut'     => ['required', 'date'],
+            'date_fin'       => ['required', 'date', 'after:date_debut'],
+            'montant_loyer'  => ['required', 'numeric', 'min:0'],
+            'caution'        => ['nullable', 'numeric', 'min:0'],
+            'jour_echeance'  => ['nullable', 'integer', 'between:1,31'],
+        ]);
+
+        $plain = 'passer';
+        $nomComplet = trim(($data['preneur_prenom'] ?? '') . ' ' . $data['preneur_nom']);
+        $emailConnexion = User::genererEmailConnexion($nomComplet);
+
+        $res = DB::transaction(function () use ($data, $plain, $nomComplet, $emailConnexion) {
+            $user = User::create([
+                'name'      => $nomComplet,
+                'email'     => $emailConnexion,
+                'password'  => Hash::make($plain),
+                'role'      => 'locataire',
+                'is_active' => true,
+            ]);
+
+            $contrat = Contrat::create([
+                'logement_id'   => $data['logement_id'],
+                'user_id'       => $user->id,
+                'preneur_nom'   => $data['preneur_nom'],
+                'preneur_prenom'=> $data['preneur_prenom'] ?? null,
+                'preneur_email' => $data['preneur_email'],
+                'date_debut'    => $data['date_debut'],
+                'date_fin'      => $data['date_fin'],
+                'montant_loyer' => $data['montant_loyer'],
+                'caution'       => $data['caution'] ?? 0,
+                'jour_echeance' => $data['jour_echeance'] ?? 5,
+                'statut'        => 'actif',
+            ]);
+
+            Logement::where('id', $data['logement_id'])->update(['statut' => 'loue']);
+            return [$user, $contrat];
+        });
+
+        $emailEnvoye = true;
+        try {
+            Notification::route('mail', $data['preneur_email'])
+                ->notify(new BienvenueLocataire($nomComplet, $emailConnexion, $plain, null, dejaLocataire: true));
+        } catch (\Throwable $e) {
+            $emailEnvoye = false;
+            Log::warning("Echec envoi email (locataire deja present) pour le contrat {$res[1]->id}: " . $e->getMessage());
+        }
+
+        return response()->json([
+            'contrat'         => $res[1]->load('logement.immeuble'),
+            'email_connexion' => $emailConnexion,
+            'mot_de_passe'    => $plain,
+            'email_envoye'    => $emailEnvoye,
+        ], 201);
+    }
+
     public function texte(Contrat $contrat)
     {
         $contrat->load('logement.immeuble');
