@@ -72,18 +72,14 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/terrains/{terrain}', [TerrainController::class, 'update']);
     Route::delete('/terrains/{terrain}', [TerrainController::class, 'destroy']);
 
-    // Locataires
     Route::get('/locataires', [LocataireController::class, 'index']);
-    Route::post('/locataires', [LocataireController::class, 'store']);
 
     // Gestion des admins
     Route::get('/admins', [AdminController::class, 'index']);
     Route::post('/admins', [AdminController::class, 'store']);
     Route::put('/admins/{user}/permissions', [AdminController::class, 'updatePermissions']);
 
-    // Espace locataire
     Route::get('/locataire/contrat', [EspaceLocataireController::class, 'contrat']);
-    Route::post('/locataire/payer', [EspaceLocataireController::class, 'payer']);
 
     // Contrats detailles (figes) + pieces + signature + archivage
     Route::get('/contrats', [ContratController::class, 'index']);
