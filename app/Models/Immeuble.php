@@ -31,7 +31,6 @@ class Immeuble extends Model
         return $this->belongsTo(User::class, 'created_by');
     }
 
-    // Nombre de logements disponibles (pour la vitrine)
     public function nbDisponibles(): int
     {
         return $this->logements()->where('statut', 'disponible')->count();

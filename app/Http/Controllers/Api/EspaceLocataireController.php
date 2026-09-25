@@ -12,7 +12,7 @@ class EspaceLocataireController extends Controller
 {
     private function periodeCourante(): string
     {
-        return now()->format('Y-m'); // ex : 2026-06
+        return now()->format('Y-m');
     }
 
     private function contratActif(Request $request): ?Contrat
@@ -24,10 +24,6 @@ class EspaceLocataireController extends Controller
             ->first();
     }
 
-    /**
-     * GET /api/locataire/contrat
-     * Le locataire voit son logement, son loyer, son statut du mois et son historique.
-     */
     public function contrat(Request $request)
     {
         $contrat = $this->contratActif($request);
@@ -37,8 +33,7 @@ class EspaceLocataireController extends Controller
 
         $paiements = Paiement::where('contrat_id', $contrat->id)->latest()->get();
         $periode = $this->periodeCourante();
-        // Le mois d'entree n'est jamais signale comme impaye : il est deja
-        // couvert par la caution versee a la signature (hors application).
+        // mois d'entree deja couvert par la caution, jamais compte impaye
         $premierMois = $contrat->date_debut?->format('Y-m') === $periode;
         $paye = $premierMois || $paiements->contains(fn ($p) => $p->periode === $periode && $p->statut === 'paye');
 
@@ -50,12 +45,7 @@ class EspaceLocataireController extends Controller
         ]);
     }
 
-    /**
-     * POST /api/locataire/payer
-     * Le LOCATAIRE paie lui-meme son loyer (Wave / Orange Money / Especes).
-     * Paiement automatique simule : passe directement a "paye" et genere le recu.
-     * (La vraie integration Wave/Orange Money se branchera ici plus tard.)
-     */
+    // simulation : passe direct a "paye", pas de vraie integration Wave/OM branchee
     public function payer(Request $request)
     {
         $data = $request->validate([
@@ -70,7 +60,6 @@ class EspaceLocataireController extends Controller
 
         $periode = $data['periode'] ?? $this->periodeCourante();
 
-        // Empeche de payer deux fois le meme mois
         $dejaPaye = Paiement::where('contrat_id', $contrat->id)
             ->where('periode', $periode)
             ->where('statut', 'paye')

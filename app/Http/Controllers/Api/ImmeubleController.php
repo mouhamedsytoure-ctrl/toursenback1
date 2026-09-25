@@ -8,7 +8,6 @@ use Illuminate\Http\Request;
 
 class ImmeubleController extends Controller
 {
-    // GET /api/immeubles
     public function index()
     {
         $immeubles = Immeuble::withCount([
@@ -19,14 +18,12 @@ class ImmeubleController extends Controller
         return response()->json($immeubles);
     }
 
-    // GET /api/immeubles/{immeuble}  -> avec ses logements (pour le drill etage)
     public function show(Immeuble $immeuble)
     {
         $immeuble->load(['logements.medias', 'medias']);
         return response()->json($immeuble);
     }
 
-    // POST /api/immeubles
     public function store(Request $request)
     {
         $this->authorizeAction($request, 'create');
@@ -45,7 +42,6 @@ class ImmeubleController extends Controller
         return response()->json($immeuble, 201);
     }
 
-    // PUT /api/immeubles/{immeuble}
     public function update(Request $request, Immeuble $immeuble)
     {
         $this->authorizeAction($request, 'update');
@@ -63,7 +59,6 @@ class ImmeubleController extends Controller
         return response()->json($immeuble);
     }
 
-    // DELETE /api/immeubles/{immeuble}
     public function destroy(Request $request, Immeuble $immeuble)
     {
         $this->authorizeAction($request, 'delete');

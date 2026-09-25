@@ -9,10 +9,6 @@ use Illuminate\Validation\Rule;
 
 class ProfilController extends Controller
 {
-    /**
-     * PUT /api/profil
-     * L'utilisateur connecte modifie ses propres infos (email, mot de passe, nom, telephone).
-     */
     public function update(Request $request)
     {
         $user = $request->user();

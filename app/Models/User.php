@@ -35,7 +35,6 @@ class User extends Authenticatable
         return $this->hasMany(AdminPermission::class);
     }
 
-    // Contrats de l'utilisateur en tant que locataire
     public function contrats(): HasMany
     {
         return $this->hasMany(Contrat::class);
@@ -46,10 +45,7 @@ class User extends Authenticatable
         return $this->hasMany(Reclamation::class);
     }
 
-    /**
-     * Verifie un droit d'admin. Le super admin a tous les droits.
-     * $action : view | create | update | delete
-     */
+    // $action : view | create | update | delete. Le super admin passe toujours.
     public function hasPermission(string $module, string $action): bool
     {
         if ($this->isSuperAdmin()) {
@@ -59,12 +55,8 @@ class User extends Authenticatable
         return $perm ? (bool) $perm->{'can_' . $action} : false;
     }
 
-    /**
-     * Genere un identifiant de connexion du type "prenom.nom@sits.sn" pour un
-     * locataire. Ce n'est PAS une adresse email reelle : uniquement un
-     * identifiant pour se connecter a l'application, jamais utilise pour
-     * envoyer un message (voir Contrat::preneur_email pour le vrai contact).
-     */
+    // "prenom.nom@sits.sn" — identifiant de connexion, pas une vraie boite mail.
+    // Le vrai contact du locataire c'est Contrat::preneur_email.
     public static function genererEmailConnexion(string $nom, ?int $excludeUserId = null): string
     {
         $slug = (string) Str::of($nom)->ascii()->lower()->replaceMatches('/[^a-z0-9]+/', '.')->trim('.');

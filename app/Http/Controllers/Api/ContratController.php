@@ -22,7 +22,6 @@ class ContratController extends Controller
             || $request->user()->hasPermission('locataires', $action);
     }
 
-    // GET /api/contrats?archive=1
     public function index(Request $request)
     {
         abort_unless($this->peutGerer($request, 'view') || $request->user()->isSuperAdmin(), 403);
@@ -36,17 +35,12 @@ class ContratController extends Controller
         return response()->json($query->latest()->get());
     }
 
-    // GET /api/contrats/{contrat}
     public function show(Contrat $contrat)
     {
         $contrat->load('locataire', 'logement.immeuble', 'paiements', 'medias');
         return response()->json($contrat);
     }
 
-    /**
-     * POST /api/contrats
-     * Cree le COMPTE locataire + le contrat DETAILLE (fige).
-     */
     public function store(Request $request)
     {
         abort_unless($this->peutGerer($request, 'create'), 403);
@@ -56,9 +50,7 @@ class ContratController extends Controller
             'preneur_prenom'         => ['nullable', 'string', 'max:255'],
             'preneur_civilite'       => ['nullable', 'string', 'max:50'],
             'preneur_telephone'      => ['nullable', 'string', 'max:255'],
-            // Email REEL de contact du locataire (recus, bienvenue...). Ce n'est
-            // plus son identifiant de connexion : celui-ci est genere a part.
-            'preneur_email'          => ['required', 'email'],
+            'preneur_email'          => ['required', 'email'], // contact reel, pas l'identifiant de connexion
             'preneur_adresse'        => ['nullable', 'string', 'max:255'],
             'preneur_profession'     => ['nullable', 'string', 'max:255'],
             'preneur_nationalite'    => ['nullable', 'string', 'max:255'],
@@ -77,9 +69,6 @@ class ContratController extends Controller
             'jour_echeance'          => ['nullable', 'integer', 'between:1,31'],
         ]);
 
-        // Mot de passe de depart fixe ("passer"), sauf si l'admin en saisit un
-        // explicitement. Coherent avec la reinitialisation d'acces ; le
-        // locataire est invite a le changer des sa premiere connexion.
         $plain = $request->filled('password') ? $data['password'] : 'passer';
         $nomComplet = trim(($data['preneur_prenom'] ?? '') . ' ' . $data['preneur_nom']);
         $emailConnexion = User::genererEmailConnexion($nomComplet);
@@ -123,12 +112,7 @@ class ContratController extends Controller
             return [$user, $contrat];
         });
 
-        // Email de bienvenue avec les identifiants + le contrat en piece
-        // jointe, envoye au VRAI email de contact (jamais a l'identifiant de
-        // connexion genere, qui n'est pas une boite mail). Le compte/contrat
-        // sont deja crees a ce stade : un souci d'envoi (panne Resend,
-        // domaine pas encore verifie, PDF qui echoue...) ne doit jamais faire
-        // planter la reponse ni laisser croire que rien n'a ete cree.
+        // compte/contrat deja crees ici, un echec d'envoi ne doit pas faire planter la reponse
         $emailEnvoye = true;
         try {
             $contratCharge = $res[1]->load('logement.immeuble');
@@ -150,7 +134,6 @@ class ContratController extends Controller
         ], 201);
     }
 
-    // GET /api/contrats/{contrat}/texte  -> VRAI contrat SITS SUARL, rempli automatiquement
     public function texte(Contrat $contrat)
     {
         $contrat->load('logement.immeuble');
@@ -291,7 +274,6 @@ TXT;
         return response()->json(['contrat_id' => $contrat->id, 'texte' => $texte]);
     }
 
-    // GET /api/contrats/{contrat}/pdf  -> le VRAI contrat en PDF (logo + mise en page identique)
     public function pdf(Contrat $contrat)
     {
         $contrat->load('logement.immeuble');
@@ -300,7 +282,6 @@ TXT;
         return Pdf::loadView('contrats.bail', $data)->setPaper('a4')->stream('contrat_' . $contrat->id . '.pdf');
     }
 
-    // PUT /api/contrats/{contrat}/resilier
     public function resilier(Request $request, Contrat $contrat)
     {
         abort_unless($this->peutGerer($request, 'update'), 403);
@@ -316,7 +297,6 @@ TXT;
         return response()->json($contrat->fresh());
     }
 
-    // PUT /api/contrats/{contrat}/bloquer
     public function bloquer(Request $request, Contrat $contrat)
     {
         abort_unless($this->peutGerer($request, 'update'), 403);
@@ -325,7 +305,6 @@ TXT;
         return response()->json($contrat->fresh());
     }
 
-    // PUT /api/contrats/{contrat}/archiver
     public function archiver(Request $request, Contrat $contrat)
     {
         abort_unless($this->peutGerer($request, 'update'), 403);
@@ -333,12 +312,7 @@ TXT;
         return response()->json($contrat->fresh());
     }
 
-    /**
-     * PUT /api/contrats/{contrat}/renouveler
-     * Prolonge un contrat arrivant a echeance sans creer un nouveau compte :
-     * le locataire garde le meme login et le meme historique de paiements.
-     * Seule la date de fin (et, si besoin, le loyer/la caution) change.
-     */
+    // garde le meme compte/login, juste date_fin (et loyer/caution si besoin) qui bougent
     public function renouveler(Request $request, Contrat $contrat)
     {
         abort_unless($this->peutGerer($request, 'update'), 403);
@@ -360,16 +334,7 @@ TXT;
         return response()->json($contrat->fresh());
     }
 
-    /**
-     * POST /api/contrats/{contrat}/reinitialiser-acces
-     * Reserve au proprietaire (super admin) : le locataire a oublie son
-     * identifiant/mot de passe, ou s'est trompe d'email de contact a la
-     * creation. Remet l'identifiant de connexion au format standard
-     * (prenom.nom@...) et le mot de passe a la valeur par defaut "passer" —
-     * remis en main propre par le proprietaire, a charge pour le locataire de
-     * le changer ensuite. Ne touche ni au contrat, ni a l'historique des
-     * paiements : seuls les identifiants de connexion changent.
-     */
+    // regenere identifiant + mdp "passer", ne touche pas au contrat ni aux paiements
     public function reinitialiserAcces(Request $request, Contrat $contrat)
     {
         abort_unless($request->user()->isSuperAdmin(), 403);
@@ -414,9 +379,7 @@ TXT;
     }
 
     // ---------- Helpers ----------
-    // Donnees du bail (utilisees pour le PDF telechargeable ET pour la piece
-    // jointe envoyee par email a la creation du compte). $contrat doit deja
-    // avoir 'logement.immeuble' charge.
+    // partage entre le PDF telechargeable et la piece jointe email ; suppose logement.immeuble deja charge
     private function construireDonneesBail(Contrat $contrat): array
     {
         $l  = $contrat->logement;

@@ -9,7 +9,6 @@ class BaremeController extends Controller
 {
     private array $services = ['western_union', 'ria', 'orange_money'];
 
-    // Valeurs par defaut (creees au premier appel si la table est vide)
     private function defauts(): array
     {
         return [
@@ -31,10 +30,8 @@ class BaremeController extends Controller
         return response()->json(Bareme::orderBy('service')->orderBy('type')->get());
     }
 
-    // PUT /api/baremes  { service, type, mode, valeur?, paliers? }
     public function update(Request $request)
     {
-        // Seul l'agent (admin) modifie les baremes.
         abort_unless($request->user()->isAdmin(), 403, 'Modification reservee a l\'agent.');
         $data = $request->validate([
             'service' => ['required', 'string'],

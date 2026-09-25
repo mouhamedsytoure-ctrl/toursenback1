@@ -8,12 +8,10 @@ use Illuminate\Http\Request;
 
 class ReclamationController extends Controller
 {
-    // GET /api/reclamations
     public function index(Request $request)
     {
         $query = Reclamation::query()->with('locataire', 'logement', 'traitePar');
 
-        // Le locataire ne voit que les siennes
         if ($request->user()->isLocataire()) {
             $query->where('user_id', $request->user()->id);
         }
@@ -21,7 +19,6 @@ class ReclamationController extends Controller
         return response()->json($query->latest()->get());
     }
 
-    // POST /api/reclamations  (le locataire depose une reclamation)
     public function store(Request $request)
     {
         $data = $request->validate([
@@ -37,7 +34,6 @@ class ReclamationController extends Controller
         return response()->json($reclamation, 201);
     }
 
-    // PUT /api/reclamations/{reclamation}  (l'admin traite / escalade)
     public function update(Request $request, Reclamation $reclamation)
     {
         abort_unless($request->user()->hasPermission('reclamations', 'update'), 403);

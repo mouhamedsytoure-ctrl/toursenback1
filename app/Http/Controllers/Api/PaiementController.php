@@ -12,12 +12,10 @@ use Barryvdh\DomPDF\Facade\Pdf;
 
 class PaiementController extends Controller
 {
-    // GET /api/paiements?contrat_id=&statut=
     public function index(Request $request)
     {
         $query = Paiement::query()->with('contrat.locataire', 'contrat.logement');
 
-        // Un locataire ne voit que SES paiements
         if ($request->user()->isLocataire()) {
             $query->whereHas('contrat', fn ($q) => $q->where('user_id', $request->user()->id));
         }
@@ -31,9 +29,6 @@ class PaiementController extends Controller
         return response()->json($query->latest()->get());
     }
 
-    // POST /api/paiements  (le secretaire/admin confirme qu'un locataire a paye)
-    // Enregistre le paiement ET, s'il est marque paye, envoie aussitot l'email
-    // de recu au locataire : un seul clic cote interface.
     public function store(Request $request)
     {
         abort_unless($request->user()->hasPermission('loyers', 'create'), 403);
@@ -47,11 +42,8 @@ class PaiementController extends Controller
         ]);
         $statut = $data['statut'] ?? 'paye';
 
-        // updateOrCreate : si un paiement (meme annule) existait deja pour ce
-        // contrat/periode, on le remplace plutot que d'echouer sur la
-        // contrainte d'unicite (contrat_id, periode). On efface au passage
-        // une eventuelle annulation precedente puisque c'est un nouvel
-        // enregistrement.
+        // remplace un eventuel paiement annule existant plutot que de heurter
+        // la contrainte unique (contrat_id, periode)
         $paiement = Paiement::updateOrCreate(
             ['contrat_id' => $data['contrat_id'], 'periode' => $data['periode']],
             [
@@ -74,11 +66,7 @@ class PaiementController extends Controller
         return response()->json($paiement->fresh(), 201);
     }
 
-    // POST /api/paiements/{paiement}/annuler
-    // Un paiement confirme n'est jamais supprime : il passe en "annule" avec
-    // un motif obligatoire et une trace de qui/quand. Ca permet de corriger
-    // une erreur (mauvaise personne, mauvais montant) sans jamais pouvoir
-    // faire disparaitre silencieusement un paiement deja confirme.
+    // jamais de delete : on passe en "annule" avec motif + qui/quand
     public function annuler(Request $request, Paiement $paiement)
     {
         abort_unless($request->user()->hasPermission('loyers', 'delete'), 403);
@@ -101,7 +89,6 @@ class PaiementController extends Controller
         return response()->json($paiement->fresh());
     }
 
-    // GET /api/paiements/{paiement}/recu  -> donnees du recu (JSON)
     public function recu(Request $request, Paiement $paiement)
     {
         $this->autoriserAccesPaiement($request, $paiement);
@@ -121,9 +108,7 @@ class PaiementController extends Controller
         ]);
     }
 
-    // POST /api/paiements/{paiement}/envoyer-recu
-    // Renvoi manuel (ex: le premier envoi automatique a echoue, ou l'email de
-    // contact vient d'etre corrige).
+    // renvoi manuel si le premier envoi a echoue ou l'email a ete corrige
     public function envoyerRecu(Request $request, Paiement $paiement)
     {
         abort_unless($request->user()->hasPermission('loyers', 'update'), 403);
@@ -143,12 +128,8 @@ class PaiementController extends Controller
         return response()->json($paiement->fresh());
     }
 
-    // Envoie la notification "reçu disponible" vers le VRAI email de contact
-    // du locataire (Contrat::preneur_email), jamais vers son identifiant de
-    // connexion. Retourne false si aucun email de contact n'est enregistre OU
-    // si l'envoi echoue (panne Resend, domaine pas encore verifie...) — dans
-    // tous les cas le paiement lui-meme reste enregistre, un souci d'email
-    // ne doit jamais faire planter la confirmation du paiement.
+    // envoie vers preneur_email (le vrai contact), pas l'identifiant de connexion.
+    // false si pas d'email ou envoi rate ; le paiement reste enregistre dans tous les cas
     private function envoyerNotificationRecuSiPossible(Paiement $paiement): bool
     {
         $paiement->load('contrat');
@@ -158,9 +139,7 @@ class PaiementController extends Controller
             return false;
         }
 
-        // La generation du PDF est isolee dans son propre try/catch : si elle
-        // echoue, on envoie quand meme l'email avec le lien (comme avant)
-        // plutot que de bloquer toute la notification.
+        // PDF dans son propre try/catch : s'il echoue, l'email part quand meme sans piece jointe
         $recuPdf = null;
         try {
             $recuPdf = Pdf::loadView('paiements.quittance', $this->construireDonneesQuittance($paiement))
@@ -183,7 +162,6 @@ class PaiementController extends Controller
         return true;
     }
 
-    // GET /api/paiements/{paiement}/quittance  -> QUITTANCE en PDF (style agence)
     public function quittance(Request $request, Paiement $paiement)
     {
         $this->autoriserAccesPaiement($request, $paiement);
@@ -193,8 +171,7 @@ class PaiementController extends Controller
             ->stream('quittance_' . $paiement->id . '.pdf');
     }
 
-    // Donnees pour le template paiements.quittance, partagees entre le
-    // telechargement (quittance()) et la piece jointe du mail de reçu.
+    // partage entre le telechargement et la piece jointe email
     private function construireDonneesQuittance(Paiement $paiement): array
     {
         $paiement->load('contrat.locataire', 'contrat.logement.immeuble');
@@ -224,11 +201,7 @@ class PaiementController extends Controller
         ];
     }
 
-    // "2026-06" -> "JUIN 2026"
-    // Un locataire ne peut voir/telecharger que SON PROPRE recu (sinon
-    // n'importe qui pourrait lire le nom, l'adresse et le loyer d'un autre
-    // locataire en changeant juste l'id dans l'URL). Le staff (admin/
-    // secretaire/super admin) garde acces a tout, comme sur /paiements.
+    // bloque l'acces au recu d'un autre locataire via un id devine dans l'URL
     private function autoriserAccesPaiement(Request $request, Paiement $paiement): void
     {
         $user = $request->user();

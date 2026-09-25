@@ -8,7 +8,6 @@ use Illuminate\Http\Request;
 
 class LogementController extends Controller
 {
-    // GET /api/logements?immeuble_id=&etage=&statut=
     public function index(Request $request)
     {
         $query = Logement::query()->with('medias');

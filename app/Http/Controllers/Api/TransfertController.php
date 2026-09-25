@@ -8,7 +8,6 @@ use Illuminate\Http\Request;
 
 class TransfertController extends Controller
 {
-    // GET /api/transferts?mois=YYYY-MM&service=&type=&q=
     public function index(Request $request)
     {
         abort_if($request->user()->isLocataire(), 403);
@@ -16,7 +15,6 @@ class TransfertController extends Controller
         $query = Transfert::query()->with('agent:id,name');
 
         if ($request->filled('mois')) {
-            // mois au format YYYY-MM
             [$y, $m] = array_pad(explode('-', $request->mois), 2, null);
             if ($y && $m) $query->whereYear('created_at', $y)->whereMonth('created_at', $m);
         }
@@ -27,10 +25,8 @@ class TransfertController extends Controller
         return response()->json($query->latest()->get());
     }
 
-    // POST /api/transferts  { type, service, montant, client?, telephone?, destination? }
     public function store(Request $request)
     {
-        // Seul l'agent (admin) saisit. Le super admin observe uniquement.
         abort_unless($request->user()->isAdmin(), 403, "Le super admin ne peut pas saisir d'operations.");
 
         $data = $request->validate([
@@ -42,7 +38,7 @@ class TransfertController extends Controller
             'destination' => ['nullable', 'string'],
         ]);
 
-        // commission calculee cote serveur (jamais depuis le client)
+        // commission recalculee ici, jamais prise depuis le client
         $bareme = Bareme::where('service', $data['service'])->where('type', $data['type'])->first();
         $data['commission'] = $bareme ? $bareme->commissionPour((float) $data['montant']) : 0;
         $data['agent_id'] = $request->user()->id;
@@ -51,7 +47,6 @@ class TransfertController extends Controller
         return response()->json($t->load('agent:id,name'), 201);
     }
 
-    // DELETE /api/transferts/{transfert}
     public function destroy(Request $request, Transfert $transfert)
     {
         abort_unless($request->user()->isAdmin(), 403);

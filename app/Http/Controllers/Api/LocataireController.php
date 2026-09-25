@@ -13,7 +13,6 @@ use Illuminate\Support\Str;
 
 class LocataireController extends Controller
 {
-    // GET /api/locataires
     public function index()
     {
         $locataires = User::where('role', 'locataire')
@@ -23,10 +22,6 @@ class LocataireController extends Controller
         return response()->json($locataires);
     }
 
-    /**
-     * POST /api/locataires
-     * L'admin cree le COMPTE locataire ET son contrat, et passe le logement en "loue".
-     */
     public function store(Request $request)
     {
         abort_unless($request->user()->hasPermission('locataires', 'create'), 403);
@@ -44,7 +39,6 @@ class LocataireController extends Controller
             'jour_echeance' => ['nullable', 'integer', 'between:1,31'],
         ]);
 
-        // Mot de passe : fourni par l'admin, ou genere automatiquement
         $genere = ! $request->filled('password');
         $plain  = $genere ? Str::random(8) : $data['password'];
 
@@ -77,7 +71,7 @@ class LocataireController extends Controller
         return response()->json([
             'locataire'    => $res[0],
             'contrat'      => $res[1],
-            'mot_de_passe' => $genere ? $plain : null, // a communiquer au locataire si genere
+            'mot_de_passe' => $genere ? $plain : null,
         ], 201);
     }
 }

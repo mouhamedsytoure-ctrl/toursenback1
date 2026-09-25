@@ -22,8 +22,7 @@ return new class extends Migration
             $table->text('description')->nullable();
             $table->timestamps();
 
-            // Le nom est unique PAR ETAGE -> A1 possible a chaque etage,
-            // mais pas deux A1 sur le meme etage.
+            // reference unique par etage, pas globalement (A1 existe a chaque etage)
             $table->unique(['immeuble_id', 'etage', 'reference']);
         });
     }

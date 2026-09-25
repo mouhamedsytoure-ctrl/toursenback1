@@ -16,8 +16,7 @@ return new class extends Migration
                   ->constrained('users')->nullOnDelete();
         });
 
-        // On ne supprime jamais un paiement paye : on l'annule (trace + motif obligatoire),
-        // pour eviter qu'un paiement confirme puisse disparaitre sans laisser d'historique.
+        // jamais de delete sur un paiement paye, juste un statut "annule"
         DB::statement("ALTER TABLE paiements MODIFY statut ENUM('paye','en_attente','retard','impaye','annule') NOT NULL DEFAULT 'en_attente'");
     }
 

@@ -11,7 +11,6 @@ use Illuminate\Support\Facades\Hash;
 
 class AdminController extends Controller
 {
-    // GET /api/admins  (super admin uniquement)
     public function index(Request $request)
     {
         abort_unless($request->user()->isSuperAdmin(), 403);
@@ -21,20 +20,13 @@ class AdminController extends Controller
         );
     }
 
-    // "loyers" (et non "paiements") : c'est le nom de module reellement
-    // verifie par PaiementController (confirmer/annuler/renvoyer un recu).
+    // "loyers", pas "paiements" — doit matcher ce que verifie PaiementController
     private const MODULES = [
         'immeubles', 'logements', 'contrats', 'locataires',
         'loyers', 'reclamations', 'terrains', 'medias',
         'transferts', 'baremes', 'envois',
     ];
 
-    /**
-     * POST /api/admins
-     * Le super admin cree un admin et coche ses droits.
-     * permissions = [ {module, can_view, can_create, can_update, can_delete}, ... ]
-     * Si permissions est absent ou vide, tous les droits sont accordes par defaut.
-     */
     public function store(Request $request)
     {
         abort_unless($request->user()->isSuperAdmin(), 403);
@@ -54,7 +46,6 @@ class AdminController extends Controller
 
         $permissions = $data['permissions'] ?? [];
 
-        // Aucune permission envoyee -> tous les droits sur tous les modules
         if (empty($permissions)) {
             $permissions = array_map(fn($m) => [
                 'module'     => $m,
@@ -92,10 +83,6 @@ class AdminController extends Controller
         return response()->json($admin->load('adminPermissions'), 201);
     }
 
-    /**
-     * PUT /api/admins/{user}/permissions
-     * Met a jour les droits d'un admin (les cases a cocher).
-     */
     public function updatePermissions(Request $request, User $user)
     {
         abort_unless($request->user()->isSuperAdmin(), 403);

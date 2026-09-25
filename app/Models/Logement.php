@@ -31,7 +31,6 @@ class Logement extends Model
         return $this->hasMany(Contrat::class);
     }
 
-    // Le contrat en cours (locataire actuel)
     public function contratActif(): HasOne
     {
         return $this->hasOne(Contrat::class)->where('statut', 'actif');

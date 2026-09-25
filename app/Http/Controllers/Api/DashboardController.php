@@ -13,12 +13,11 @@ use Illuminate\Http\Request;
 
 class DashboardController extends Controller
 {
-    // GET /api/dashboard  (super admin / admin)
     public function index(Request $request)
     {
         abort_if($request->user()->isLocataire(), 403);
 
-        $periode = now()->format('Y-m'); // ex: 2026-06
+        $periode = now()->format('Y-m');
 
         $encaisse = (float) Paiement::where('periode', $periode)
             ->where('statut', 'paye')->sum('montant');
@@ -26,13 +25,9 @@ class DashboardController extends Controller
         $contratsActifs = Contrat::where('statut', 'actif')->get(['id', 'montant_loyer', 'date_debut']);
         $attendu = (float) $contratsActifs->sum('montant_loyer');
 
-        // Un locataire est "impaye" des qu'aucun paiement "paye" n'existe pour
-        // lui ce mois-ci (aucune ligne n'est creee tant que personne n'a
-        // confirme le paiement : chercher un statut different de "paye" ne
-        // trouve donc jamais rien, contrairement a une comparaison par
-        // absence de contrat_id parmi les paiements payes). Le mois d'entree
-        // n'est jamais compte comme impaye : il est deja couvert par la
-        // caution versee a la signature.
+        // pas de ligne paiement tant que rien n'est confirme, donc on compare
+        // par absence de contrat_id plutot que par statut != paye (ca ne
+        // trouverait jamais rien). mois d'entree exclu, deja couvert par la caution.
         $contratIdsPayes = Paiement::where('periode', $periode)
             ->where('statut', 'paye')
             ->pluck('contrat_id');

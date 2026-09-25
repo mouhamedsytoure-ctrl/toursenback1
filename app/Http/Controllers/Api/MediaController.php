@@ -66,7 +66,7 @@ class MediaController extends Controller
 
         $secureUrl = $result['secure_url'];
         if ($type === 'video') {
-            // Injecte la transformation ac_none pour supprimer l'audio
+            // ac_none = coupe le son
             $secureUrl = str_replace('/upload/', '/upload/ac_none/', $secureUrl);
         }
 

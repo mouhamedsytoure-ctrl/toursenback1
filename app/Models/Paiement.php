@@ -22,10 +22,7 @@ class Paiement extends Model
         'annule_le'       => 'datetime',
     ];
 
-    /**
-     * Reçu automatique : des qu'un paiement passe a "paye",
-     * on genere un numero de recu et la date si absents.
-     */
+    // genere le numero de recu / la date au passage a "paye" si absents
     protected static function booted(): void
     {
         static::saving(function (Paiement $paiement) {

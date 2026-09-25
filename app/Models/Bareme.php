@@ -8,7 +8,6 @@ class Bareme extends Model
     protected $fillable = ['service', 'type', 'mode', 'valeur', 'paliers'];
     protected $casts = ['paliers' => 'array', 'valeur' => 'float'];
 
-    /** Calcule la commission pour un montant donne selon ce bareme. */
     public function commissionPour(float $montant): float
     {
         if ($montant <= 0) return 0;

@@ -81,7 +81,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/admins', [AdminController::class, 'store']);
     Route::put('/admins/{user}/permissions', [AdminController::class, 'updatePermissions']);
 
-    // ⭐ Espace locataire : il voit son loyer et paie lui-meme
+    // Espace locataire
     Route::get('/locataire/contrat', [EspaceLocataireController::class, 'contrat']);
     Route::post('/locataire/payer', [EspaceLocataireController::class, 'payer']);
 
@@ -96,7 +96,6 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/contrats/{contrat}/renouveler', [ContratController::class, 'renouveler']);
     Route::post('/contrats/{contrat}/reinitialiser-acces', [ContratController::class, 'reinitialiserAcces']);
 
-    // Modifier son propre profil (email / mot de passe / nom / telephone)
     Route::put('/profil', [ProfilController::class, 'update']);
 
     Route::get('/contrats/{contrat}/pdf', [\App\Http\Controllers\Api\ContratController::class, 'pdf']);

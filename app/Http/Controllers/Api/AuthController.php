@@ -10,7 +10,6 @@ use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
 {
-    // POST /api/login
     public function login(Request $request)
     {
         $data = $request->validate([
@@ -46,13 +45,11 @@ class AuthController extends Controller
         ]);
     }
 
-    // GET /api/me
     public function me(Request $request)
     {
         $user = $request->user();
         $data = $user->only(['id', 'name', 'email', 'role', 'telephone']);
 
-        // Pour un admin, on renvoie aussi ses droits
         if ($user->isAdmin()) {
             $data['permissions'] = $user->adminPermissions()
                 ->get(['module', 'can_view', 'can_create', 'can_update', 'can_delete']);
@@ -61,7 +58,6 @@ class AuthController extends Controller
         return response()->json($data);
     }
 
-    // POST /api/logout
     public function logout(Request $request)
     {
         $request->user()->currentAccessToken()->delete();

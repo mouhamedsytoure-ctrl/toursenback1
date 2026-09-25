@@ -7,10 +7,9 @@ use Illuminate\Http\Request;
 
 class EnvoiController extends Controller
 {
-    // GET /api/envois?mois=YYYY-MM&q=
     public function index(Request $request)
     {
-        abort_if($request->user()->isLocataire(), 403); // agent + super admin
+        abort_if($request->user()->isLocataire(), 403);
 
         $query = Envoi::query()->with('agent:id,name');
         if ($request->filled('mois')) {
@@ -22,7 +21,6 @@ class EnvoiController extends Controller
         return response()->json($query->latest()->get());
     }
 
-    // POST /api/envois  (seul l'agent saisit)
     public function store(Request $request)
     {
         abort_unless($request->user()->isAdmin(), 403, "Le super admin ne peut pas saisir d'envois.");
@@ -39,7 +37,6 @@ class EnvoiController extends Controller
         return response()->json($e->load('agent:id,name'), 201);
     }
 
-    // DELETE /api/envois/{envoi}  (seul l'agent)
     public function destroy(Request $request, Envoi $envoi)
     {
         abort_unless($request->user()->isAdmin(), 403);
