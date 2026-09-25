@@ -21,7 +21,7 @@ use App\Http\Controllers\Api\EnvoiController;
 
 
 // ---------- PUBLIC ----------
-Route::post('/login', [AuthController::class, 'login']);
+Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:6,1');
 
 Route::get('/public/immeubles', [VitrineController::class, 'immeubles']);
 Route::get('/public/immeubles/{immeuble}', [VitrineController::class, 'show']);

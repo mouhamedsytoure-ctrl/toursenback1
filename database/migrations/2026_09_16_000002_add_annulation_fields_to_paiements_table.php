@@ -17,12 +17,17 @@ return new class extends Migration
         });
 
         // jamais de delete sur un paiement paye, juste un statut "annule"
-        DB::statement("ALTER TABLE paiements MODIFY statut ENUM('paye','en_attente','retard','impaye','annule') NOT NULL DEFAULT 'en_attente'");
+        // ENUM MySQL uniquement : SQLite (utilise par les tests) n'a pas ce type, rien a modifier
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement("ALTER TABLE paiements MODIFY statut ENUM('paye','en_attente','retard','impaye','annule') NOT NULL DEFAULT 'en_attente'");
+        }
     }
 
     public function down(): void
     {
-        DB::statement("ALTER TABLE paiements MODIFY statut ENUM('paye','en_attente','retard','impaye') NOT NULL DEFAULT 'en_attente'");
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement("ALTER TABLE paiements MODIFY statut ENUM('paye','en_attente','retard','impaye') NOT NULL DEFAULT 'en_attente'");
+        }
 
         Schema::table('paiements', function (Blueprint $table) {
             $table->dropForeign(['annule_par']);
