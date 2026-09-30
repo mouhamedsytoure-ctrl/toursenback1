@@ -81,7 +81,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/locataire/contrat', [EspaceLocataireController::class, 'contrat']);
 
-    // Contrats detailles (figes) + pieces + signature + archivage
+    // Contrats detailles  + pieces + signature + archivage
     Route::get('/contrats', [ContratController::class, 'index']);
     Route::get('/contrats/{contrat}', [ContratController::class, 'show']);
     Route::post('/contrats', [ContratController::class, 'store']);
@@ -92,6 +92,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/contrats/{contrat}/archiver', [ContratController::class, 'archiver']);
     Route::put('/contrats/{contrat}/renouveler', [ContratController::class, 'renouveler']);
     Route::post('/contrats/{contrat}/reinitialiser-acces', [ContratController::class, 'reinitialiserAcces']);
+    Route::post('/contrats/{contrat}/signer', [ContratController::class, 'signer']);
 
     Route::put('/profil', [ProfilController::class, 'update']);
 

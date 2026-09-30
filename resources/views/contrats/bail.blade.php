@@ -16,6 +16,7 @@
   .sign { margin-top:50px; width:100%; }
   .sign td { width:50%; vertical-align:top; }
   .b { font-weight:bold; }
+  .sign img { height:55px; margin:6px 0; }
 </style>
 </head>
 <body>
@@ -82,8 +83,22 @@
 
   <table class="sign">
     <tr>
-      <td style="text-align:center;"><span class="b">LE BAILLEUR</span><br><br>SITS SUARL<br>Daouda Sikhou TIMERA</td>
-      <td style="text-align:center;"><span class="b">LE PRENEUR</span><br><i>Précédé de la mention "lu et approuvé"</i><br><br>{{ $nom }}</td>
+      <td style="text-align:center;">
+        <span class="b">LE BAILLEUR</span><br>SITS SUARL<br>Daouda Sikhou TIMERA<br>
+        @if(!empty($signatureBailleur))
+          <img src="{{ $signatureBailleur }}" alt="Signature du bailleur">
+        @else
+          <br><br>
+        @endif
+      </td>
+      <td style="text-align:center;">
+        <span class="b">LE PRENEUR</span><br><i>Précédé de la mention "lu et approuvé"</i><br>{{ $nom }}<br>
+        @if(!empty($signaturePreneur))
+          <img src="{{ $signaturePreneur }}" alt="Signature du preneur">
+        @else
+          <br><br>
+        @endif
+      </td>
     </tr>
   </table>
 </body>

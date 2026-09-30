@@ -18,17 +18,29 @@ class Contrat extends Model
         'composition', 'usage',
         'date_debut', 'date_fin', 'montant_loyer', 'caution', 'jour_echeance',
         'statut', 'est_bloque', 'motif_fin', 'archived_at', 'document',
+        'signature_bailleur', 'signature_preneur', 'signe_bailleur_le', 'signe_preneur_le',
+        'email_bienvenue_envoye_le',
     ];
 
+    protected $appends = ['est_entierement_signe'];
+
     protected $casts = [
-        'date_debut'             => 'date',
-        'date_fin'               => 'date',
-        'preneur_date_naissance' => 'date',
-        'archived_at'            => 'datetime',
-        'montant_loyer'          => 'decimal:2',
-        'caution'                => 'decimal:2',
-        'est_bloque'             => 'boolean',
+        'date_debut'                 => 'date',
+        'date_fin'                   => 'date',
+        'preneur_date_naissance'     => 'date',
+        'archived_at'                => 'datetime',
+        'montant_loyer'              => 'decimal:2',
+        'caution'                    => 'decimal:2',
+        'est_bloque'                 => 'boolean',
+        'signe_bailleur_le'          => 'datetime',
+        'signe_preneur_le'           => 'datetime',
+        'email_bienvenue_envoye_le'  => 'datetime',
     ];
+
+    public function getEstEntierementSigneAttribute(): bool
+    {
+        return $this->signature_bailleur !== null && $this->signature_preneur !== null;
+    }
 
     public function logement(): BelongsTo
     {

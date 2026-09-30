@@ -112,26 +112,72 @@ class ContratController extends Controller
             return [$user, $contrat];
         });
 
-        // compte/contrat deja crees ici, un echec d'envoi ne doit pas faire planter la reponse
-        $emailEnvoye = true;
-        try {
-            $contratCharge = $res[1]->load('logement.immeuble');
-            $contratPdf = Pdf::loadView('contrats.bail', $this->construireDonneesBail($contratCharge))
-                ->setPaper('a4')->output();
-
-            Notification::route('mail', $data['preneur_email'])
-                ->notify(new BienvenueLocataire($nomComplet, $emailConnexion, $plain, $contratPdf));
-        } catch (\Throwable $e) {
-            $emailEnvoye = false;
-            Log::warning("Echec envoi email de bienvenue pour le contrat {$res[1]->id}: " . $e->getMessage());
-        }
-
+        // le mail de bienvenue (avec le contrat en piece jointe) ne part qu'une fois
+        // le bailleur signe electroniquement le contrat, voir signer()
         return response()->json([
             'contrat'         => $res[1]->load('logement.immeuble'),
             'email_connexion' => $emailConnexion,
             'mot_de_passe'    => $plain,
-            'email_envoye'    => $emailEnvoye,
+            'email_envoye'    => false,
         ], 201);
+    }
+
+    // signature electronique (image dessinee a la main, capturee cote front en base64) :
+    // le bailleur (secretaire/admin) signe a la creation du contrat, ce qui declenche l'envoi
+    // du mail de bienvenue avec le contrat signe en piece jointe ; le preneur signe ensuite
+    // depuis son espace, une fois le mail recu
+    public function signer(Request $request, Contrat $contrat)
+    {
+        $data = $request->validate([
+            'role'         => ['required', 'in:bailleur,preneur'],
+            'signature'    => ['required', 'string', 'max:400000', 'regex:/^data:image\/png;base64,/'],
+            'mot_de_passe' => ['nullable', 'string'], // affiche dans le mail de bienvenue, cote bailleur uniquement
+        ]);
+
+        $emailEnvoye = null;
+
+        if ($data['role'] === 'bailleur') {
+            abort_unless($this->peutGerer($request, 'create'), 403);
+
+            $contrat->update([
+                'signature_bailleur' => $data['signature'],
+                'signe_bailleur_le'  => now(),
+            ]);
+
+            $emailEnvoye = (bool) $contrat->email_bienvenue_envoye_le; // deja envoye lors d'une signature precedente
+
+            if (! $contrat->email_bienvenue_envoye_le) {
+                try {
+                    $contratCharge = $contrat->fresh()->load('logement.immeuble');
+                    $contratPdf = Pdf::loadView('contrats.bail', $this->construireDonneesBail($contratCharge))
+                        ->setPaper('a4')->output();
+                    $nomComplet = trim(($contrat->preneur_prenom ?? '') . ' ' . $contrat->preneur_nom);
+
+                    Notification::route('mail', $contrat->preneur_email)
+                        ->notify(new BienvenueLocataire(
+                            $nomComplet,
+                            $contrat->locataire?->email ?? '',
+                            $data['mot_de_passe'] ?? 'passer',
+                            $contratPdf,
+                        ));
+                    $contrat->update(['email_bienvenue_envoye_le' => now()]);
+                    $emailEnvoye = true;
+                } catch (\Throwable $e) {
+                    $emailEnvoye = false;
+                    Log::warning("Echec envoi email de bienvenue (apres signature) pour le contrat {$contrat->id}: " . $e->getMessage());
+                }
+            }
+        } else {
+            abort_unless($contrat->user_id === $request->user()->id, 403);
+            abort_if(! $contrat->signature_bailleur, 422, "L'agence n'a pas encore signe ce contrat.");
+
+            $contrat->update([
+                'signature_preneur' => $data['signature'],
+                'signe_preneur_le'  => now(),
+            ]);
+        }
+
+        return response()->json([...$contrat->fresh()->toArray(), 'email_envoye' => $emailEnvoye]);
     }
 
     // enregistre un locataire qui occupe deja son logement avant l'application :
@@ -475,6 +521,8 @@ TXT;
             'cautionLettres' => $this->enLettres($caution),
             'moisCaution'    => $loyer > 0 ? max(1, (int) round($caution / $loyer)) : 2,
             'nbMois'         => ($contrat->date_debut && $contrat->date_fin) ? max(1, $contrat->date_debut->diffInMonths($contrat->date_fin)) : 12,
+            'signatureBailleur' => $contrat->signature_bailleur,
+            'signaturePreneur'  => $contrat->signature_preneur,
         ];
     }
 
