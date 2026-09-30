@@ -40,7 +40,7 @@ class ContratSignatureTest extends TestCase
         return Contrat::findOrFail($res->json('contrat.id'));
     }
 
-    public function test_le_bailleur_signe_et_declenche_lenvoi_du_mail_de_bienvenue(): void
+    public function test_le_bailleur_signe_seul_ne_declenche_pas_lenvoi_du_mail(): void
     {
         $contrat = $this->creerContrat();
         $admin = User::where('role', 'super_admin')->first();
@@ -55,21 +55,31 @@ class ContratSignatureTest extends TestCase
         $this->assertNotNull($res->json('signature_bailleur'));
         $this->assertNotNull($res->json('signe_bailleur_le'));
         $this->assertFalse($res->json('est_entierement_signe'));
+        $this->assertFalse($res->json('email_envoye'));
 
-        Notification::assertSentOnDemand(BienvenueLocataire::class);
+        Notification::assertNothingSent();
     }
 
-    public function test_le_mail_de_bienvenue_ne_part_quune_fois_meme_si_le_bailleur_signe_deux_fois(): void
+    public function test_le_mail_de_bienvenue_part_une_seule_fois_quand_les_deux_ont_signe(): void
     {
         $contrat = $this->creerContrat();
         $admin = User::where('role', 'super_admin')->first();
+        $locataire = $contrat->locataire()->first();
 
         Notification::fake();
         $this->actingAs($admin)->postJson("/api/contrats/{$contrat->id}/signer", [
             'role' => 'bailleur', 'signature' => self::FAUSSE_SIGNATURE,
         ])->assertOk();
-        $this->actingAs($admin)->postJson("/api/contrats/{$contrat->id}/signer", [
-            'role' => 'bailleur', 'signature' => self::FAUSSE_SIGNATURE,
+        Notification::assertNothingSent();
+
+        $res1 = $this->actingAs($locataire)->postJson("/api/contrats/{$contrat->id}/signer", [
+            'role' => 'preneur', 'signature' => self::FAUSSE_SIGNATURE,
+        ])->assertOk();
+        $this->assertTrue($res1->json('email_envoye'));
+
+        // re-signer (correction) ne doit pas renvoyer un deuxieme mail
+        $this->actingAs($locataire)->postJson("/api/contrats/{$contrat->id}/signer", [
+            'role' => 'preneur', 'signature' => self::FAUSSE_SIGNATURE,
         ])->assertOk();
 
         Notification::assertSentOnDemandTimes(BienvenueLocataire::class, 1);
@@ -105,6 +115,27 @@ class ContratSignatureTest extends TestCase
 
         $res->assertOk();
         $this->assertTrue($res->json('est_entierement_signe'));
+        $this->assertTrue($res->json('email_envoye'));
+    }
+
+    public function test_le_personnel_peut_recueillir_la_signature_du_preneur_sur_place(): void
+    {
+        $contrat = $this->creerContrat();
+        $admin = User::where('role', 'super_admin')->first();
+
+        Notification::fake();
+        $this->actingAs($admin)->postJson("/api/contrats/{$contrat->id}/signer", [
+            'role' => 'bailleur', 'signature' => self::FAUSSE_SIGNATURE,
+        ])->assertOk();
+
+        // le meme membre du personnel recueille aussi la signature du locataire, present sur place
+        $res = $this->actingAs($admin)->postJson("/api/contrats/{$contrat->id}/signer", [
+            'role' => 'preneur', 'signature' => self::FAUSSE_SIGNATURE,
+        ]);
+
+        $res->assertOk();
+        $this->assertTrue($res->json('est_entierement_signe'));
+        $this->assertTrue($res->json('email_envoye'));
     }
 
     public function test_un_locataire_ne_peut_pas_signer_le_contrat_dun_autre(): void

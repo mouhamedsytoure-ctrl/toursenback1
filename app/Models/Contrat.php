@@ -19,8 +19,11 @@ class Contrat extends Model
         'date_debut', 'date_fin', 'montant_loyer', 'caution', 'jour_echeance',
         'statut', 'est_bloque', 'motif_fin', 'archived_at', 'document',
         'signature_bailleur', 'signature_preneur', 'signe_bailleur_le', 'signe_preneur_le',
-        'email_bienvenue_envoye_le',
+        'email_bienvenue_envoye_le', 'mot_de_passe_initial',
     ];
+
+    // jamais renvoye dans les reponses JSON, uniquement lu en interne par le controleur
+    protected $hidden = ['mot_de_passe_initial'];
 
     protected $appends = ['est_entierement_signe'];
 

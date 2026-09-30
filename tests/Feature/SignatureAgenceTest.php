@@ -46,7 +46,7 @@ class SignatureAgenceTest extends TestCase
         $this->assertSame(self::FAUSSE_SIGNATURE, $sig->json('signature'));
     }
 
-    public function test_un_nouveau_contrat_est_signe_automatiquement_si_une_signature_dagence_existe(): void
+    public function test_un_nouveau_contrat_est_signe_cote_bailleur_automatiquement_si_une_signature_dagence_existe(): void
     {
         $admin = User::factory()->create(['role' => 'super_admin']);
         $this->actingAs($admin)->putJson('/api/signature-agence', ['signature' => self::FAUSSE_SIGNATURE])->assertOk();
@@ -60,8 +60,17 @@ class SignatureAgenceTest extends TestCase
         ]);
 
         $res->assertCreated();
-        $this->assertTrue($res->json('email_envoye'));
+        // signe cote bailleur des la creation, mais le mail attend la signature du preneur
+        $this->assertFalse($res->json('email_envoye'));
         $this->assertNotNull($res->json('contrat.signature_bailleur'));
+        Notification::assertNothingSent();
+
+        $locataire = Contrat::findOrFail($res->json('contrat.id'))->locataire()->first();
+        $suite = $this->actingAs($locataire)->postJson("/api/contrats/{$res->json('contrat.id')}/signer", [
+            'role' => 'preneur', 'signature' => self::FAUSSE_SIGNATURE,
+        ])->assertOk();
+
+        $this->assertTrue($suite->json('email_envoye'));
         Notification::assertSentOnDemand(BienvenueLocataire::class);
     }
 
