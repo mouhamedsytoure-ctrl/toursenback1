@@ -155,6 +155,52 @@ class ContratSignatureTest extends TestCase
         $res->assertForbidden();
     }
 
+    public function test_invitation_a_signer_envoyee_si_bailleur_signe_et_preneur_absent(): void
+    {
+        $contrat = $this->creerContrat();
+        $admin = User::where('role', 'super_admin')->first();
+
+        Notification::fake();
+        $this->actingAs($admin)->postJson("/api/contrats/{$contrat->id}/signer", [
+            'role' => 'bailleur', 'signature' => self::FAUSSE_SIGNATURE,
+        ])->assertOk();
+
+        $res = $this->actingAs($admin)->postJson("/api/contrats/{$contrat->id}/envoyer-invitation-signature");
+
+        $res->assertOk();
+        $this->assertTrue($res->json('email_envoye'));
+        Notification::assertSentOnDemand(\App\Notifications\InvitationSignatureLocataire::class);
+        Notification::assertSentOnDemandTimes(BienvenueLocataire::class, 0);
+    }
+
+    public function test_invitation_a_signer_refusee_si_lagence_na_pas_encore_signe(): void
+    {
+        $contrat = $this->creerContrat();
+        $admin = User::where('role', 'super_admin')->first();
+
+        $res = $this->actingAs($admin)->postJson("/api/contrats/{$contrat->id}/envoyer-invitation-signature");
+
+        $res->assertStatus(422);
+    }
+
+    public function test_invitation_a_signer_refusee_si_le_locataire_a_deja_signe(): void
+    {
+        $contrat = $this->creerContrat();
+        $admin = User::where('role', 'super_admin')->first();
+        $locataire = $contrat->locataire()->first();
+
+        $this->actingAs($admin)->postJson("/api/contrats/{$contrat->id}/signer", [
+            'role' => 'bailleur', 'signature' => self::FAUSSE_SIGNATURE,
+        ])->assertOk();
+        $this->actingAs($locataire)->postJson("/api/contrats/{$contrat->id}/signer", [
+            'role' => 'preneur', 'signature' => self::FAUSSE_SIGNATURE,
+        ])->assertOk();
+
+        $res = $this->actingAs($admin)->postJson("/api/contrats/{$contrat->id}/envoyer-invitation-signature");
+
+        $res->assertStatus(422);
+    }
+
     public function test_une_signature_qui_nest_pas_une_image_png_base64_est_rejetee(): void
     {
         $contrat = $this->creerContrat();

@@ -11,6 +11,7 @@ use App\Models\Reclamation;
 use App\Models\SignatureAgence;
 use App\Models\User;
 use App\Notifications\BienvenueLocataire;
+use App\Notifications\InvitationSignatureLocataire;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -175,6 +176,33 @@ class ContratController extends Controller
             Log::warning("Echec envoi email de bienvenue (contrat entierement signe) pour le contrat {$contrat->id}: " . $e->getMessage());
             return false;
         }
+    }
+
+    // pour un locataire absent au moment de la signature de l'agence : lui envoie ses
+    // identifiants par mail, pour qu'il puisse se connecter et signer depuis chez lui.
+    // Action explicite (pas automatique) pour ne pas spammer quand la signature se fait sur place.
+    public function envoyerInvitationSignature(Request $request, Contrat $contrat)
+    {
+        abort_unless($this->peutGerer($request, 'create'), 403);
+        abort_if(! $contrat->signature_bailleur, 422, "L'agence n'a pas encore signe ce contrat.");
+        abort_if($contrat->signature_preneur, 422, 'Le locataire a deja signe ce contrat.');
+
+        $emailEnvoye = true;
+        try {
+            $nomComplet = trim(($contrat->preneur_prenom ?? '') . ' ' . $contrat->preneur_nom);
+            Notification::route('mail', $contrat->preneur_email)
+                ->notify(new InvitationSignatureLocataire(
+                    $nomComplet,
+                    $contrat->locataire?->email ?? '',
+                    $contrat->mot_de_passe_initial ?? 'passer',
+                ));
+            $contrat->update(['email_invitation_envoye_le' => now()]);
+        } catch (\Throwable $e) {
+            $emailEnvoye = false;
+            Log::warning("Echec envoi invitation a signer pour le contrat {$contrat->id}: " . $e->getMessage());
+        }
+
+        return response()->json(['email_envoye' => $emailEnvoye]);
     }
 
     // signature electronique (image dessinee a la main, capturee cote front en base64).

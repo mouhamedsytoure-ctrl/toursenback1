@@ -99,6 +99,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/contrats/{contrat}/renouveler', [ContratController::class, 'renouveler']);
     Route::post('/contrats/{contrat}/reinitialiser-acces', [ContratController::class, 'reinitialiserAcces']);
     Route::post('/contrats/{contrat}/signer', [ContratController::class, 'signer']);
+    Route::post('/contrats/{contrat}/envoyer-invitation-signature', [ContratController::class, 'envoyerInvitationSignature']);
 
     Route::put('/profil', [ProfilController::class, 'update']);
 
