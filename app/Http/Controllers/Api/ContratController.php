@@ -8,6 +8,7 @@ use App\Models\Logement;
 use App\Models\Media;
 use App\Models\Paiement;
 use App\Models\Reclamation;
+use App\Models\SignatureAgence;
 use App\Models\User;
 use App\Notifications\BienvenueLocataire;
 use Illuminate\Http\Request;
@@ -115,14 +116,57 @@ class ContratController extends Controller
             return [$user, $contrat];
         });
 
-        // le mail de bienvenue (avec le contrat en piece jointe) ne part qu'une fois
-        // le bailleur signe electroniquement le contrat, voir signer()
+        $contrat = $res[1];
+        $emailEnvoye = false;
+
+        // si une signature d'agence par defaut est enregistree, le contrat est signe
+        // et le mail part immediatement, sans repasser par le pave de signature
+        $signatureParDefaut = SignatureAgence::actuelle();
+        if ($signatureParDefaut) {
+            $emailEnvoye = $this->signerCommeBailleurEtEnvoyerMail($contrat, $signatureParDefaut->signature, $plain);
+        }
+
         return response()->json([
-            'contrat'         => $res[1]->load('logement.immeuble'),
+            'contrat'         => $contrat->fresh()->load('logement.immeuble'),
             'email_connexion' => $emailConnexion,
             'mot_de_passe'    => $plain,
-            'email_envoye'    => false,
+            'email_envoye'    => $emailEnvoye,
         ], 201);
+    }
+
+    // pose la signature du bailleur sur le contrat et, si ce n'est pas deja fait,
+    // envoie le mail de bienvenue (contrat + identifiants) au locataire. Partage entre
+    // la creation automatique (signature d'agence par defaut) et la signature manuelle.
+    private function signerCommeBailleurEtEnvoyerMail(Contrat $contrat, string $signature, string $motDePasse): bool
+    {
+        $contrat->update([
+            'signature_bailleur' => $signature,
+            'signe_bailleur_le'  => now(),
+        ]);
+
+        if ($contrat->email_bienvenue_envoye_le) {
+            return true; // deja envoye lors d'une signature precedente
+        }
+
+        try {
+            $contratCharge = $contrat->fresh()->load('logement.immeuble');
+            $contratPdf = Pdf::loadView('contrats.bail', $this->construireDonneesBail($contratCharge))
+                ->setPaper('a4')->output();
+            $nomComplet = trim(($contrat->preneur_prenom ?? '') . ' ' . $contrat->preneur_nom);
+
+            Notification::route('mail', $contrat->preneur_email)
+                ->notify(new BienvenueLocataire(
+                    $nomComplet,
+                    $contrat->locataire?->email ?? '',
+                    $motDePasse,
+                    $contratPdf,
+                ));
+            $contrat->update(['email_bienvenue_envoye_le' => now()]);
+            return true;
+        } catch (\Throwable $e) {
+            Log::warning("Echec envoi email de bienvenue (apres signature) pour le contrat {$contrat->id}: " . $e->getMessage());
+            return false;
+        }
     }
 
     // signature electronique (image dessinee a la main, capturee cote front en base64) :
@@ -132,9 +176,10 @@ class ContratController extends Controller
     public function signer(Request $request, Contrat $contrat)
     {
         $data = $request->validate([
-            'role'         => ['required', 'in:bailleur,preneur'],
-            'signature'    => ['required', 'string', 'max:400000', 'regex:/^data:image\/png;base64,/'],
-            'mot_de_passe' => ['nullable', 'string'], // affiche dans le mail de bienvenue, cote bailleur uniquement
+            'role'                => ['required', 'in:bailleur,preneur'],
+            'signature'           => ['required', 'string', 'max:400000', 'regex:/^data:image\/png;base64,/'],
+            'mot_de_passe'        => ['nullable', 'string'], // affiche dans le mail de bienvenue, cote bailleur uniquement
+            'enregistrer_defaut'  => ['nullable', 'boolean'], // sauvegarder comme signature d'agence reutilisable
         ]);
 
         $emailEnvoye = null;
@@ -142,33 +187,10 @@ class ContratController extends Controller
         if ($data['role'] === 'bailleur') {
             abort_unless($this->peutGerer($request, 'create'), 403);
 
-            $contrat->update([
-                'signature_bailleur' => $data['signature'],
-                'signe_bailleur_le'  => now(),
-            ]);
+            $emailEnvoye = $this->signerCommeBailleurEtEnvoyerMail($contrat, $data['signature'], $data['mot_de_passe'] ?? 'passer');
 
-            $emailEnvoye = (bool) $contrat->email_bienvenue_envoye_le; // deja envoye lors d'une signature precedente
-
-            if (! $contrat->email_bienvenue_envoye_le) {
-                try {
-                    $contratCharge = $contrat->fresh()->load('logement.immeuble');
-                    $contratPdf = Pdf::loadView('contrats.bail', $this->construireDonneesBail($contratCharge))
-                        ->setPaper('a4')->output();
-                    $nomComplet = trim(($contrat->preneur_prenom ?? '') . ' ' . $contrat->preneur_nom);
-
-                    Notification::route('mail', $contrat->preneur_email)
-                        ->notify(new BienvenueLocataire(
-                            $nomComplet,
-                            $contrat->locataire?->email ?? '',
-                            $data['mot_de_passe'] ?? 'passer',
-                            $contratPdf,
-                        ));
-                    $contrat->update(['email_bienvenue_envoye_le' => now()]);
-                    $emailEnvoye = true;
-                } catch (\Throwable $e) {
-                    $emailEnvoye = false;
-                    Log::warning("Echec envoi email de bienvenue (apres signature) pour le contrat {$contrat->id}: " . $e->getMessage());
-                }
+            if ($request->boolean('enregistrer_defaut')) {
+                SignatureAgence::enregistrer($data['signature'], $request->user()->name);
             }
         } else {
             abort_unless($contrat->user_id === $request->user()->id, 403);
