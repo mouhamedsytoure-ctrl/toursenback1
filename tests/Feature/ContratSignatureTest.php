@@ -138,6 +138,23 @@ class ContratSignatureTest extends TestCase
         $this->assertTrue($res->json('email_envoye'));
     }
 
+    public function test_lagence_recoit_une_copie_du_contrat_une_fois_entierement_signe(): void
+    {
+        $contrat = $this->creerContrat();
+        $admin = User::where('role', 'super_admin')->first();
+        $locataire = $contrat->locataire()->first();
+
+        Notification::fake();
+        $this->actingAs($admin)->postJson("/api/contrats/{$contrat->id}/signer", [
+            'role' => 'bailleur', 'signature' => self::FAUSSE_SIGNATURE,
+        ])->assertOk();
+        $this->actingAs($locataire)->postJson("/api/contrats/{$contrat->id}/signer", [
+            'role' => 'preneur', 'signature' => self::FAUSSE_SIGNATURE,
+        ])->assertOk();
+
+        Notification::assertSentOnDemand(\App\Notifications\ContratSigneCopieAgence::class);
+    }
+
     public function test_un_locataire_ne_peut_pas_signer_le_contrat_dun_autre(): void
     {
         $contrat = $this->creerContrat();

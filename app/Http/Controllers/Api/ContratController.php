@@ -11,6 +11,7 @@ use App\Models\Reclamation;
 use App\Models\SignatureAgence;
 use App\Models\User;
 use App\Notifications\BienvenueLocataire;
+use App\Notifications\ContratSigneCopieAgence;
 use App\Notifications\InvitationSignatureLocataire;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -170,6 +171,13 @@ class ContratController extends Controller
                     $contrat->mot_de_passe_initial ?? 'passer',
                     $contratPdf,
                 ));
+
+            // l'agence recoit le meme exemplaire, pour archive
+            if ($agenceEmail = config('app.agence_email')) {
+                Notification::route('mail', $agenceEmail)
+                    ->notify(new ContratSigneCopieAgence($nomComplet, $contratPdf));
+            }
+
             $contrat->update(['email_bienvenue_envoye_le' => now(), 'mot_de_passe_initial' => null]);
             return true;
         } catch (\Throwable $e) {

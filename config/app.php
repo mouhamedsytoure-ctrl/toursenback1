@@ -29,6 +29,17 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Email de l'agence
+    |--------------------------------------------------------------------------
+    |
+    | Recoit une copie du contrat des qu'il est entierement signe (bailleur + preneur).
+    |
+    */
+
+    'agence_email' => env('AGENCE_EMAIL', 'sitssuarl@gmail.com'),
+
+    /*
+    |--------------------------------------------------------------------------
     | Domaine des identifiants de connexion locataire
     |--------------------------------------------------------------------------
     |
