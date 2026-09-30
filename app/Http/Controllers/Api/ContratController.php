@@ -5,6 +5,9 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Contrat;
 use App\Models\Logement;
+use App\Models\Media;
+use App\Models\Paiement;
+use App\Models\Reclamation;
 use App\Models\User;
 use App\Notifications\BienvenueLocataire;
 use Illuminate\Http\Request;
@@ -422,6 +425,33 @@ TXT;
         abort_unless($this->peutGerer($request, 'update'), 403);
         $contrat->update(['archived_at' => now()]);
         return response()->json($contrat->fresh());
+    }
+
+    // suppression definitive : reserve a une erreur de saisie / contrat de test,
+    // jamais pour un vrai contrat qui a deja des loyers payes (utiliser archiver() a la place)
+    public function destroy(Request $request, Contrat $contrat)
+    {
+        abort_unless($request->user()->isSuperAdmin(), 403);
+        abort_if(
+            Paiement::where('contrat_id', $contrat->id)->exists(),
+            422,
+            'Ce contrat a des paiements enregistres, impossible de le supprimer. Archivez-le plutot.'
+        );
+
+        DB::transaction(function () use ($contrat) {
+            Media::where('mediable_type', Contrat::class)->where('mediable_id', $contrat->id)->delete();
+            if ($contrat->logement_id) {
+                Logement::where('id', $contrat->logement_id)->where('statut', 'loue')->update(['statut' => 'disponible']);
+            }
+            $userId = $contrat->user_id;
+            $contrat->delete();
+            if ($userId) {
+                Reclamation::where('user_id', $userId)->delete();
+                User::where('id', $userId)->where('role', 'locataire')->delete();
+            }
+        });
+
+        return response()->json(['message' => 'Contrat supprime.']);
     }
 
     // garde le meme compte/login, juste date_fin (et loyer/caution si besoin) qui bougent
