@@ -74,6 +74,37 @@ class SignatureAgenceTest extends TestCase
         Notification::assertSentOnDemand(BienvenueLocataire::class);
     }
 
+    // regression : un contratPdf en binaire brut sur une notification ShouldQueue fait
+    // planter le JSON encode du job (jobs.payload) avec "Malformed UTF-8 characters" des
+    // que la queue passe par une vraie serialisation (connexion "database", pas "sync").
+    // Notification::fake() ne l'aurait jamais detecte, d'ou ce test en reel sur la queue.
+    public function test_le_pdf_du_contrat_survit_a_la_vraie_serialisation_de_la_queue(): void
+    {
+        config(['queue.default' => 'database']);
+
+        $admin = User::where('role', 'super_admin')->first() ?? User::factory()->create(['role' => 'super_admin']);
+        $res = $this->actingAs($admin)->postJson('/api/contrats', [
+            'preneur_nom' => 'Sarr', 'preneur_email' => 'sarr@example.com',
+            'logement_id' => $this->logement()->id,
+            'date_debut' => now()->toDateString(), 'date_fin' => now()->addYear()->toDateString(),
+            'montant_loyer' => 100000,
+        ])->assertCreated();
+        $contratId = $res->json('contrat.id');
+        $locataire = Contrat::find($contratId)->locataire()->first();
+
+        $this->actingAs($admin)->postJson("/api/contrats/{$contratId}/signer", [
+            'role' => 'bailleur', 'signature' => self::FAUSSE_SIGNATURE,
+        ])->assertOk();
+
+        $suite = $this->actingAs($locataire)->postJson("/api/contrats/{$contratId}/signer", [
+            'role' => 'preneur', 'signature' => self::FAUSSE_SIGNATURE,
+        ]);
+
+        $suite->assertOk();
+        $this->assertTrue($suite->json('email_envoye'));
+        $this->assertDatabaseCount('jobs', 2); // BienvenueLocataire + ContratSigneCopieAgence
+    }
+
     public function test_sans_signature_dagence_le_contrat_nest_pas_signe_a_la_creation(): void
     {
         $admin = User::factory()->create(['role' => 'super_admin']);

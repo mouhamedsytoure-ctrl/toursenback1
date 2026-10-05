@@ -13,6 +13,7 @@ class ContratSigneCopieAgence extends Notification implements ShouldQueue
 {
     use Queueable;
 
+    // contratPdf est attendu en base64 (pas le binaire brut), voir BienvenueLocataire
     public function __construct(
         public string $nomLocataire,
         public string $contratPdf,
@@ -31,6 +32,6 @@ class ContratSigneCopieAgence extends Notification implements ShouldQueue
             ->greeting('Contrat entierement signe')
             ->line("Le contrat de {$this->nomLocataire} vient d'etre signe par les deux parties.")
             ->line('Vous trouverez ci-joint le meme exemplaire que celui envoye au locataire.')
-            ->attachData($this->contratPdf, 'contrat.pdf', ['mime' => 'application/pdf']);
+            ->attachData(base64_decode($this->contratPdf), 'contrat.pdf', ['mime' => 'application/pdf']);
     }
 }

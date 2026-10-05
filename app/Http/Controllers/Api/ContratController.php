@@ -197,8 +197,11 @@ class ContratController extends Controller
 
         try {
             $contratCharge = $contrat->load('logement.immeuble');
-            $contratPdf = Pdf::loadView('contrats.bail', $this->construireDonneesBail($contratCharge))
+            $contratPdfBrut = Pdf::loadView('contrats.bail', $this->construireDonneesBail($contratCharge))
                 ->setPaper('a4')->output();
+            // base64 : le binaire brut n'est pas forcement de l'UTF-8 valide, et le job
+            // (ShouldQueue) doit pouvoir etre serialise en JSON pour la table jobs
+            $contratPdf = base64_encode($contratPdfBrut);
             $nomComplet = trim(($contrat->preneur_prenom ?? '') . ' ' . $contrat->preneur_nom);
 
             Notification::route('mail', $contrat->preneur_email)

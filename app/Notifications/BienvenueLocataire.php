@@ -11,6 +11,9 @@ class BienvenueLocataire extends Notification implements ShouldQueue
 {
     use Queueable;
 
+    // contratPdf est attendu en base64 (pas le binaire brut) : un job ShouldQueue est
+    // serialise en JSON pour aller dans la table jobs, et du binaire brut n'est pas
+    // forcement de l'UTF-8 valide, ce que json_encode refuse (Malformed UTF-8 characters)
     public function __construct(
         public string $nom,
         public string $emailConnexion,
@@ -52,7 +55,7 @@ class BienvenueLocataire extends Notification implements ShouldQueue
 
         if ($this->contratPdf !== null) {
             $message->line('Vous trouverez votre contrat de location en pièce jointe.')
-                ->attachData($this->contratPdf, 'contrat.pdf', ['mime' => 'application/pdf']);
+                ->attachData(base64_decode($this->contratPdf), 'contrat.pdf', ['mime' => 'application/pdf']);
         }
 
         return $message;
