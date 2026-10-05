@@ -142,9 +142,11 @@ class PaiementController extends Controller
         // PDF dans son propre try/catch : s'il echoue, l'email part quand meme sans piece jointe
         $recuPdf = null;
         try {
-            $recuPdf = Pdf::loadView('paiements.quittance', $this->construireDonneesQuittance($paiement))
-                ->setPaper('a4')
-                ->output();
+            $recuPdf = base64_encode(
+                Pdf::loadView('paiements.quittance', $this->construireDonneesQuittance($paiement))
+                    ->setPaper('a4')
+                    ->output()
+            );
         } catch (\Throwable $e) {
             Log::warning("Echec generation PDF du reçu pour le paiement {$paiement->id}: " . $e->getMessage());
         }
