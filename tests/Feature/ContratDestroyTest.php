@@ -76,4 +76,20 @@ class ContratDestroyTest extends TestCase
         $res->assertStatus(422);
         $this->assertDatabaseHas('contrats', ['id' => $contrat->id]);
     }
+
+    public function test_avec_paiements_force_supprime_quand_meme(): void
+    {
+        $contrat = $this->creerContrat();
+        $paiement = Paiement::create([
+            'contrat_id' => $contrat->id, 'periode' => now()->format('Y-m'),
+            'montant' => 150000, 'mode_paiement' => 'especes', 'statut' => 'paye',
+        ]);
+        $superAdmin = User::factory()->create(['role' => 'super_admin']);
+
+        $res = $this->actingAs($superAdmin)->deleteJson("/api/contrats/{$contrat->id}", ['avec_paiements' => true]);
+
+        $res->assertOk();
+        $this->assertDatabaseMissing('contrats', ['id' => $contrat->id]);
+        $this->assertDatabaseMissing('paiements', ['id' => $paiement->id]);
+    }
 }

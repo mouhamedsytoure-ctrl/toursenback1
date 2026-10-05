@@ -538,17 +538,26 @@ TXT;
     }
 
     // suppression definitive : reserve a une erreur de saisie / contrat de test,
-    // jamais pour un vrai contrat qui a deja des loyers payes (utiliser archiver() a la place)
+    // jamais pour un vrai contrat qui a deja des loyers payes (utiliser archiver() a la place).
+    // "avec_paiements" force la suppression malgre des paiements existants : reserve au
+    // nettoyage de donnees de test avant mise en production, jamais pour un vrai contrat
     public function destroy(Request $request, Contrat $contrat)
     {
         abort_unless($request->user()->isSuperAdmin(), 403);
+
+        $forcerAvecPaiements = $request->boolean('avec_paiements');
+        $aDesPaiements = Paiement::where('contrat_id', $contrat->id)->exists();
+
         abort_if(
-            Paiement::where('contrat_id', $contrat->id)->exists(),
+            $aDesPaiements && ! $forcerAvecPaiements,
             422,
             'Ce contrat a des paiements enregistres, impossible de le supprimer. Archivez-le plutot.'
         );
 
-        DB::transaction(function () use ($contrat) {
+        DB::transaction(function () use ($contrat, $forcerAvecPaiements) {
+            if ($forcerAvecPaiements) {
+                Paiement::where('contrat_id', $contrat->id)->delete();
+            }
             Media::where('mediable_type', Contrat::class)->where('mediable_id', $contrat->id)->delete();
             if ($contrat->logement_id) {
                 Logement::where('id', $contrat->logement_id)->where('statut', 'loue')->update(['statut' => 'disponible']);
