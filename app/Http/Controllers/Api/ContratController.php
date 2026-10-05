@@ -28,6 +28,41 @@ class ContratController extends Controller
             || $request->user()->hasPermission('locataires', $action);
     }
 
+    // bloque la creation si ce locataire (meme piece, meme email de contact, ou meme
+    // nom+prenom) a deja un contrat non archive ailleurs dans l'application
+    private function verifierDoublon(array $data): void
+    {
+        $nom    = mb_strtolower(trim($data['preneur_nom'] ?? ''));
+        $prenom = mb_strtolower(trim($data['preneur_prenom'] ?? ''));
+        $email  = mb_strtolower(trim($data['preneur_email'] ?? ''));
+        $piece  = mb_strtolower(trim($data['preneur_piece_numero'] ?? ''));
+
+        $base = Contrat::whereNull('archived_at');
+
+        if ($piece !== '') {
+            $existant = (clone $base)->whereRaw('LOWER(preneur_piece_numero) = ?', [$piece])->first();
+            abort_if($existant !== null, 422, "Ce numero de piece d'identite est deja utilise par un autre locataire (contrat #{$existant?->id} — {$existant?->preneur_prenom} {$existant?->preneur_nom}).");
+        }
+
+        if ($email !== '') {
+            $existant = (clone $base)->whereRaw('LOWER(preneur_email) = ?', [$email])->first();
+            abort_if($existant !== null, 422, "Cet email de contact est deja utilise par un autre locataire (contrat #{$existant?->id} — {$existant?->preneur_prenom} {$existant?->preneur_nom}).");
+        }
+
+        // nom + prenom seuls ne suffisent pas (homonymes reels), on exige aussi la meme
+        // annee de naissance pour eviter de bloquer deux personnes differentes du meme nom
+        $naissance = trim($data['preneur_date_naissance'] ?? '');
+        if ($nom !== '' && $prenom !== '' && $naissance !== '') {
+            $annee = substr($naissance, 0, 4);
+            $existant = (clone $base)
+                ->whereRaw('LOWER(preneur_nom) = ?', [$nom])
+                ->whereRaw('LOWER(preneur_prenom) = ?', [$prenom])
+                ->whereBetween('preneur_date_naissance', ["{$annee}-01-01", "{$annee}-12-31"])
+                ->first();
+            abort_if($existant !== null, 422, "Un locataire avec le meme nom, prenom et annee de naissance a deja un contrat (contrat #{$existant?->id}).");
+        }
+    }
+
     public function index(Request $request)
     {
         abort_unless($this->peutGerer($request, 'view') || $request->user()->isSuperAdmin(), 403);
@@ -74,6 +109,8 @@ class ContratController extends Controller
             'caution'                => ['nullable', 'numeric', 'min:0'],
             'jour_echeance'          => ['nullable', 'integer', 'between:1,31'],
         ]);
+
+        $this->verifierDoublon($data);
 
         $plain = $request->filled('password') ? $data['password'] : 'passer';
         $nomComplet = trim(($data['preneur_prenom'] ?? '') . ' ' . $data['preneur_nom']);
@@ -268,6 +305,8 @@ class ContratController extends Controller
             'caution'        => ['nullable', 'numeric', 'min:0'],
             'jour_echeance'  => ['nullable', 'integer', 'between:1,31'],
         ]);
+
+        $this->verifierDoublon($data);
 
         $plain = 'passer';
         $nomComplet = trim(($data['preneur_prenom'] ?? '') . ' ' . $data['preneur_nom']);
