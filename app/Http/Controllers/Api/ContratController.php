@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\CodeSuppression;
 use App\Models\Contrat;
 use App\Models\Logement;
 use App\Models\Media;
@@ -544,6 +545,7 @@ TXT;
     public function destroy(Request $request, Contrat $contrat)
     {
         abort_unless($request->user()->isSuperAdmin(), 403);
+        CodeSuppression::verifierOuAbort($request->input('code_suppression'));
 
         $forcerAvecPaiements = $request->boolean('avec_paiements');
         $aDesPaiements = Paiement::where('contrat_id', $contrat->id)->exists();

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\CodeSuppression;
 use App\Models\Contrat;
 use App\Models\Immeuble;
 use App\Models\Logement;
@@ -13,6 +14,12 @@ class ImmeubleDestroyTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        CodeSuppression::definir('123456', 'test');
+    }
+
     public function test_un_immeuble_sans_historique_peut_etre_supprime(): void
     {
         $admin = User::factory()->create(['role' => 'super_admin']);
@@ -22,7 +29,7 @@ class ImmeubleDestroyTest extends TestCase
             'type' => 'appartement', 'loyer' => 100000, 'statut' => 'disponible',
         ]);
 
-        $res = $this->actingAs($admin)->deleteJson("/api/immeubles/{$immeuble->id}");
+        $res = $this->actingAs($admin)->deleteJson("/api/immeubles/{$immeuble->id}", ['code_suppression' => '123456']);
 
         $res->assertOk();
         $this->assertDatabaseMissing('immeubles', ['id' => $immeuble->id]);
@@ -43,7 +50,7 @@ class ImmeubleDestroyTest extends TestCase
             'montant_loyer' => 100000, 'caution' => 0, 'statut' => 'resilie',
         ]);
 
-        $res = $this->actingAs($admin)->deleteJson("/api/immeubles/{$immeuble->id}");
+        $res = $this->actingAs($admin)->deleteJson("/api/immeubles/{$immeuble->id}", ['code_suppression' => '123456']);
 
         $res->assertStatus(422);
         $this->assertDatabaseHas('immeubles', ['id' => $immeuble->id]);

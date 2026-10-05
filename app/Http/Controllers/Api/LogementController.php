@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\CodeSuppression;
 use App\Models\Logement;
 use Illuminate\Http\Request;
 
@@ -76,6 +77,7 @@ class LogementController extends Controller
     public function destroy(Request $request, Logement $logement)
     {
         abort_unless($request->user()->hasPermission('logements', 'delete'), 403);
+        CodeSuppression::verifierOuAbort($request->input('code_suppression'));
         abort_if(
             $logement->contrats()->exists(),
             422,

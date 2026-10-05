@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\EspaceLocataireController;
 use App\Http\Controllers\Api\ContratController;
 use App\Http\Controllers\Api\SignatureAgenceController;
+use App\Http\Controllers\Api\CodeSuppressionController;
 use App\Http\Controllers\Api\ProfilController;
 use App\Http\Controllers\Api\TransfertController;
 use App\Http\Controllers\Api\BaremeController;
@@ -96,6 +97,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/signature-agence', [SignatureAgenceController::class, 'show']);
     Route::put('/signature-agence', [SignatureAgenceController::class, 'update']);
     Route::delete('/signature-agence', [SignatureAgenceController::class, 'destroy']);
+    Route::put('/code-suppression', [CodeSuppressionController::class, 'update']);
     Route::put('/contrats/{contrat}/renouveler', [ContratController::class, 'renouveler']);
     Route::post('/contrats/{contrat}/reinitialiser-acces', [ContratController::class, 'reinitialiserAcces']);
     Route::post('/contrats/{contrat}/signer', [ContratController::class, 'signer']);

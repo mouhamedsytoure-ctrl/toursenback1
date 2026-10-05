@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\CodeSuppression;
 use App\Models\Contrat;
 use App\Models\Immeuble;
 use App\Models\Logement;
@@ -14,6 +15,12 @@ use Tests\TestCase;
 class ContratDestroyTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        CodeSuppression::definir('123456', 'test');
+    }
 
     private function creerContrat(): Contrat
     {
@@ -43,7 +50,7 @@ class ContratDestroyTest extends TestCase
         $logementId = $contrat->logement_id;
         $superAdmin = User::factory()->create(['role' => 'super_admin']);
 
-        $res = $this->actingAs($superAdmin)->deleteJson("/api/contrats/{$contrat->id}");
+        $res = $this->actingAs($superAdmin)->deleteJson("/api/contrats/{$contrat->id}", ['code_suppression' => '123456']);
 
         $res->assertOk();
         $this->assertDatabaseMissing('contrats', ['id' => $contrat->id]);
@@ -56,7 +63,7 @@ class ContratDestroyTest extends TestCase
         $contrat = $this->creerContrat();
         $admin = User::factory()->create(['role' => 'admin']);
 
-        $res = $this->actingAs($admin)->deleteJson("/api/contrats/{$contrat->id}");
+        $res = $this->actingAs($admin)->deleteJson("/api/contrats/{$contrat->id}", ['code_suppression' => '123456']);
 
         $res->assertForbidden();
         $this->assertDatabaseHas('contrats', ['id' => $contrat->id]);
@@ -71,7 +78,7 @@ class ContratDestroyTest extends TestCase
         ]);
         $superAdmin = User::factory()->create(['role' => 'super_admin']);
 
-        $res = $this->actingAs($superAdmin)->deleteJson("/api/contrats/{$contrat->id}");
+        $res = $this->actingAs($superAdmin)->deleteJson("/api/contrats/{$contrat->id}", ['code_suppression' => '123456']);
 
         $res->assertStatus(422);
         $this->assertDatabaseHas('contrats', ['id' => $contrat->id]);
@@ -86,10 +93,23 @@ class ContratDestroyTest extends TestCase
         ]);
         $superAdmin = User::factory()->create(['role' => 'super_admin']);
 
-        $res = $this->actingAs($superAdmin)->deleteJson("/api/contrats/{$contrat->id}", ['avec_paiements' => true]);
+        $res = $this->actingAs($superAdmin)->deleteJson("/api/contrats/{$contrat->id}", [
+            'avec_paiements' => true, 'code_suppression' => '123456',
+        ]);
 
         $res->assertOk();
         $this->assertDatabaseMissing('contrats', ['id' => $contrat->id]);
         $this->assertDatabaseMissing('paiements', ['id' => $paiement->id]);
+    }
+
+    public function test_un_code_de_suppression_incorrect_bloque_la_suppression(): void
+    {
+        $contrat = $this->creerContrat();
+        $superAdmin = User::factory()->create(['role' => 'super_admin']);
+
+        $res = $this->actingAs($superAdmin)->deleteJson("/api/contrats/{$contrat->id}", ['code_suppression' => 'mauvais']);
+
+        $res->assertForbidden();
+        $this->assertDatabaseHas('contrats', ['id' => $contrat->id]);
     }
 }
