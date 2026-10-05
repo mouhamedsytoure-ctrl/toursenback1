@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\AdminPermission;
+use App\Models\CodeSuppression;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -110,5 +111,29 @@ class AdminController extends Controller
         }
 
         return response()->json($user->load('adminPermissions'));
+    }
+
+    // suspend/reactive l'acces d'un admin sans supprimer son compte ni ses permissions
+    public function togglerActif(Request $request, User $user)
+    {
+        abort_unless($request->user()->isSuperAdmin(), 403);
+        abort_unless($user->isAdmin(), 422, "Cet utilisateur n'est pas un admin.");
+
+        $user->update(['is_active' => ! $user->is_active]);
+
+        return response()->json($user->load('adminPermissions'));
+    }
+
+    // suppression definitive du compte (et ses permissions, en cascade) ; reserve aux
+    // comptes admin (pas super_admin, pas locataire — voir ContratController pour ceux-la)
+    public function destroy(Request $request, User $user)
+    {
+        abort_unless($request->user()->isSuperAdmin(), 403);
+        abort_unless($user->isAdmin(), 422, "Cet utilisateur n'est pas un admin.");
+        CodeSuppression::verifierOuAbort($request->input('code_suppression'));
+
+        $user->delete();
+
+        return response()->json(['message' => 'Admin supprime.']);
     }
 }

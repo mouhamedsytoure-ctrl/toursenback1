@@ -80,6 +80,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/admins', [AdminController::class, 'index']);
     Route::post('/admins', [AdminController::class, 'store']);
     Route::put('/admins/{user}/permissions', [AdminController::class, 'updatePermissions']);
+    Route::put('/admins/{user}/actif', [AdminController::class, 'togglerActif']);
+    Route::delete('/admins/{user}', [AdminController::class, 'destroy']);
 
     Route::get('/locataire/contrat', [EspaceLocataireController::class, 'contrat']);
 
