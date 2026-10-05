@@ -59,9 +59,16 @@ class ImmeubleController extends Controller
         return response()->json($immeuble);
     }
 
+    // bloque si un de ses logements a un historique de contrat (la suppression cascade
+    // sur les logements, puis les contrats, puis les paiements — voir migrations)
     public function destroy(Request $request, Immeuble $immeuble)
     {
         $this->authorizeAction($request, 'delete');
+        abort_if(
+            $immeuble->logements()->whereHas('contrats')->exists(),
+            422,
+            "Un des logements de cet immeuble a un historique de contrat(s), impossible de le supprimer. Supprimez d'abord les logements concernes (ou gardez l'immeuble)."
+        );
         $immeuble->delete();
         return response()->json(['message' => 'Immeuble supprime.']);
     }
