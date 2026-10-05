@@ -70,9 +70,17 @@ class LogementController extends Controller
         return response()->json($logement);
     }
 
+    // suppression bloquee si un contrat (meme archive/resilie) a deja existe sur ce logement :
+    // la suppression cascade sur les contrats puis les paiements (voir migrations), donc
+    // un logement avec historique doit etre rendu indisponible plutot que supprime
     public function destroy(Request $request, Logement $logement)
     {
         abort_unless($request->user()->hasPermission('logements', 'delete'), 403);
+        abort_if(
+            $logement->contrats()->exists(),
+            422,
+            'Ce logement a un historique de contrat(s), impossible de le supprimer (la suppression effacerait aussi ces contrats et leurs paiements). Passez-le en "indisponible" a la place.'
+        );
         $logement->delete();
         return response()->json(['message' => 'Logement supprime.']);
     }
