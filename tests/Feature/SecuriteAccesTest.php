@@ -167,6 +167,23 @@ class SecuriteAccesTest extends TestCase
         $this->withToken($courant)->getJson('/api/me')->assertOk();
     }
 
+    public function test_impossible_de_mettre_deux_locataires_actifs_dans_le_meme_logement(): void
+    {
+        Notification::fake();
+        [, , $logementOccupe] = $this->locataireAvecContrat('E1');
+        $patron = User::factory()->create(['role' => 'super_admin', 'is_active' => true]);
+        $commun = [
+            'preneur_nom' => 'Intrus', 'logement_id' => $logementOccupe->id,
+            'date_debut' => '2024-01-01', 'date_fin' => '2027-01-01', 'montant_loyer' => 100000,
+        ];
+
+        $this->actingAs($patron)->postJson('/api/contrats/deja-present', [...$commun, 'preneur_email' => 'i1@example.com'])
+            ->assertUnprocessable();
+        $this->actingAs($patron)->postJson('/api/contrats', [...$commun, 'preneur_email' => 'i2@example.com'])
+            ->assertUnprocessable();
+        $this->assertSame(1, Contrat::where('logement_id', $logementOccupe->id)->count());
+    }
+
     public function test_le_mot_de_passe_provisoire_est_chiffre_en_base(): void
     {
         Notification::fake();

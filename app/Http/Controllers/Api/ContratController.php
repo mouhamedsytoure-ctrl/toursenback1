@@ -64,6 +64,20 @@ class ContratController extends Controller
         }
     }
 
+    // un logement = un seul contrat actif ; sinon deux locataires "payent" la meme chambre,
+    // le tableau de bord compte deux loyers attendus et la resiliation de l'un libere la
+    // chambre de l'autre
+    private function verifierLogementLibre(int $logementId): void
+    {
+        $actif = Contrat::where('logement_id', $logementId)
+            ->where('statut', 'actif')->whereNull('archived_at')->first();
+        abort_if(
+            $actif !== null,
+            422,
+            "Ce logement a deja un locataire en place (contrat #{$actif?->id} — {$actif?->preneur_prenom} {$actif?->preneur_nom}). Resiliez d'abord son contrat."
+        );
+    }
+
     public function index(Request $request)
     {
         abort_unless($this->peutGerer($request, 'view') || $request->user()->isSuperAdmin(), 403);
@@ -122,6 +136,7 @@ class ContratController extends Controller
         ]);
 
         $this->verifierDoublon($data);
+        $this->verifierLogementLibre((int) $data['logement_id']);
 
         $plain = $request->filled('password') ? $data['password'] : User::genererMotDePasse();
         $nomComplet = trim(($data['preneur_prenom'] ?? '') . ' ' . $data['preneur_nom']);
@@ -322,6 +337,7 @@ class ContratController extends Controller
         ]);
 
         $this->verifierDoublon($data);
+        $this->verifierLogementLibre((int) $data['logement_id']);
 
         $plain = User::genererMotDePasse();
         $nomComplet = trim(($data['preneur_prenom'] ?? '') . ' ' . $data['preneur_nom']);
