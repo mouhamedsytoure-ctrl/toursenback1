@@ -17,7 +17,9 @@ class ProfilController extends Controller
             'name'      => ['sometimes', 'string', 'max:255'],
             'email'     => ['sometimes', 'email', Rule::unique('users', 'email')->ignore($user->id)],
             'telephone' => ['sometimes', 'nullable', 'string', 'max:255'],
-            'password'  => ['sometimes', 'nullable', 'string', 'min:6'],
+            'password'  => ['sometimes', 'nullable', 'string', 'min:8'],
+        ], [
+            'password.min' => 'Le mot de passe doit contenir au moins 8 caracteres.',
         ]);
 
         if (array_key_exists('name', $data))      $user->name = $data['name'];
@@ -26,6 +28,15 @@ class ProfilController extends Controller
         if (! empty($data['password']))           $user->password = Hash::make($data['password']);
 
         $user->save();
+
+        // nouveau mot de passe : on ferme les AUTRES sessions (si l'ancien avait fuite,
+        // l'intrus est deconnecte), la session en cours reste ouverte
+        if (! empty($data['password'])) {
+            $courant = $user->currentAccessToken();
+            $user->tokens()
+                ->when($courant instanceof \Laravel\Sanctum\PersonalAccessToken, fn ($q) => $q->where('id', '!=', $courant->id))
+                ->delete();
+        }
 
         return response()->json([
             'message' => 'Profil mis a jour.',

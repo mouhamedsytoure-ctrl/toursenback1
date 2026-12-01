@@ -9,8 +9,12 @@ use Illuminate\Http\Request;
 
 class ImmeubleController extends Controller
 {
-    public function index()
+    // espace de gestion uniquement : le public passe par VitrineController (logements
+    // disponibles seulement), un locataire par son espace
+    public function index(Request $request)
     {
+        abort_unless($request->user()->isPersonnel(), 403);
+
         $immeubles = Immeuble::withCount([
             'logements',
             'logements as disponibles_count' => fn ($q) => $q->where('statut', 'disponible'),
@@ -19,8 +23,10 @@ class ImmeubleController extends Controller
         return response()->json($immeubles);
     }
 
-    public function show(Immeuble $immeuble)
+    public function show(Request $request, Immeuble $immeuble)
     {
+        abort_unless($request->user()->isPersonnel(), 403);
+
         $immeuble->load(['logements.medias', 'medias']);
         return response()->json($immeuble);
     }

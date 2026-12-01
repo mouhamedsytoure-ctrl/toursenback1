@@ -8,8 +8,10 @@ use Illuminate\Http\Request;
 
 class TerrainController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
+        abort_unless($request->user()->isPersonnel(), 403);
+
         return response()->json(Terrain::latest()->get());
     }
 

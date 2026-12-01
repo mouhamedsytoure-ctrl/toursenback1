@@ -13,6 +13,7 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->trustProxies(at: '*');
+        $middleware->alias(['compte.actif' => \App\Http\Middleware\CompteActif::class]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         // API pure : on rend toujours les erreurs en JSON, meme si la requete

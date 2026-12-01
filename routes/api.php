@@ -29,7 +29,7 @@ Route::get('/public/immeubles', [VitrineController::class, 'immeubles']);
 Route::get('/public/immeubles/{immeuble}', [VitrineController::class, 'show']);
 
 // ---------- PROTEGE (jeton requis) ----------
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['auth:sanctum', 'compte.actif'])->group(function () {
 
     Route::get('/me', [AuthController::class, 'me']);
     Route::post('/logout', [AuthController::class, 'logout']);

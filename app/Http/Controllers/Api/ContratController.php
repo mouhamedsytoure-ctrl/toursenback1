@@ -77,8 +77,18 @@ class ContratController extends Controller
         return response()->json($query->latest()->get());
     }
 
-    public function show(Contrat $contrat)
+    // le personnel lit tout ; un locataire uniquement SON contrat (sinon n'importe quel
+    // locataire pouvait lire piece d'identite, date de naissance, signatures des autres
+    // en changeant l'id dans l'URL)
+    private function autoriserLecture(Request $request, Contrat $contrat): void
     {
+        $user = $request->user();
+        abort_unless($user->isPersonnel() || $contrat->user_id === $user->id, 403);
+    }
+
+    public function show(Request $request, Contrat $contrat)
+    {
+        $this->autoriserLecture($request, $contrat);
         $contrat->load('locataire', 'logement.immeuble', 'paiements', 'medias');
         return response()->json($contrat);
     }
@@ -113,7 +123,7 @@ class ContratController extends Controller
 
         $this->verifierDoublon($data);
 
-        $plain = $request->filled('password') ? $data['password'] : 'passer';
+        $plain = $request->filled('password') ? $data['password'] : User::genererMotDePasse();
         $nomComplet = trim(($data['preneur_prenom'] ?? '') . ' ' . $data['preneur_nom']);
         $emailConnexion = User::genererEmailConnexion($nomComplet);
 
@@ -302,6 +312,7 @@ class ContratController extends Controller
             'preneur_nom'    => ['required', 'string', 'max:255'],
             'preneur_prenom' => ['nullable', 'string', 'max:255'],
             'preneur_email'  => ['required', 'email'],
+            'preneur_telephone' => ['nullable', 'string', 'max:255'],
             'logement_id'    => ['required', 'exists:logements,id'],
             'date_debut'     => ['required', 'date'],
             'date_fin'       => ['required', 'date', 'after:date_debut'],
@@ -312,7 +323,7 @@ class ContratController extends Controller
 
         $this->verifierDoublon($data);
 
-        $plain = 'passer';
+        $plain = User::genererMotDePasse();
         $nomComplet = trim(($data['preneur_prenom'] ?? '') . ' ' . $data['preneur_nom']);
         $emailConnexion = User::genererEmailConnexion($nomComplet);
 
@@ -320,6 +331,7 @@ class ContratController extends Controller
             $user = User::create([
                 'name'      => $nomComplet,
                 'email'     => $emailConnexion,
+                'telephone' => $data['preneur_telephone'] ?? null,
                 'password'  => Hash::make($plain),
                 'role'      => 'locataire',
                 'is_active' => true,
@@ -331,6 +343,7 @@ class ContratController extends Controller
                 'preneur_nom'   => $data['preneur_nom'],
                 'preneur_prenom'=> $data['preneur_prenom'] ?? null,
                 'preneur_email' => $data['preneur_email'],
+                'preneur_telephone' => $data['preneur_telephone'] ?? null,
                 'date_debut'    => $data['date_debut'],
                 'date_fin'      => $data['date_fin'],
                 'montant_loyer' => $data['montant_loyer'],
@@ -360,8 +373,9 @@ class ContratController extends Controller
         ], 201);
     }
 
-    public function texte(Contrat $contrat)
+    public function texte(Request $request, Contrat $contrat)
     {
+        $this->autoriserLecture($request, $contrat);
         $contrat->load('logement.immeuble');
         $l  = $contrat->logement;
         $im = $l?->immeuble;
@@ -500,8 +514,9 @@ TXT;
         return response()->json(['contrat_id' => $contrat->id, 'texte' => $texte]);
     }
 
-    public function pdf(Contrat $contrat)
+    public function pdf(Request $request, Contrat $contrat)
     {
+        $this->autoriserLecture($request, $contrat);
         $contrat->load('logement.immeuble');
         $data = $this->construireDonneesBail($contrat);
 
@@ -528,6 +543,8 @@ TXT;
         abort_unless($this->peutGerer($request, 'update'), 403);
         $contrat->update(['est_bloque' => true]);
         User::where('id', $contrat->user_id)->update(['is_active' => false]);
+        // coupe aussi les sessions deja ouvertes, pas seulement les prochaines connexions
+        $contrat->locataire?->tokens()->delete();
         return response()->json($contrat->fresh());
     }
 
@@ -597,7 +614,8 @@ TXT;
         return response()->json($contrat->fresh());
     }
 
-    // regenere identifiant + mdp "passer", ne touche pas au contrat ni aux paiements
+    // regenere identifiant + mot de passe aleatoire, ne touche pas au contrat ni aux paiements.
+    // Les anciennes sessions du locataire sont fermees (acces peut-etre compromis).
     public function reinitialiserAcces(Request $request, Contrat $contrat)
     {
         abort_unless($request->user()->isSuperAdmin(), 403);
@@ -609,12 +627,13 @@ TXT;
         $locataire = $contrat->locataire;
         abort_if(! $locataire, 404, "Ce contrat n'a pas de compte locataire associe.");
 
-        $plain = 'passer';
+        $plain = User::genererMotDePasse();
         $nom = trim(($contrat->preneur_prenom ?? '') . ' ' . ($contrat->preneur_nom ?? '')) ?: $locataire->name;
         $emailConnexion = User::genererEmailConnexion($nom, excludeUserId: $locataire->id);
 
         DB::transaction(function () use ($contrat, $locataire, $plain, $emailConnexion, $data) {
             $locataire->update(['password' => Hash::make($plain), 'email' => $emailConnexion]);
+            $locataire->tokens()->delete();
             if (! empty($data['nouvel_email_contact'])) {
                 $contrat->update(['preneur_email' => $data['nouvel_email_contact']]);
             }

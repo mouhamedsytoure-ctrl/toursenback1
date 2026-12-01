@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Contrat;
 use App\Models\Reclamation;
 use Illuminate\Http\Request;
 
@@ -29,6 +30,13 @@ class ReclamationController extends Controller
         ]);
         $data['user_id'] = $request->user()->id;
         $data['statut']  = 'ouvert';
+
+        // un locataire ne peut se plaindre que de SON logement : on ignore celui envoye par
+        // le client (modifiable a la main) et on prend celui de son contrat actif
+        if ($request->user()->isLocataire()) {
+            $data['logement_id'] = Contrat::where('user_id', $request->user()->id)
+                ->where('statut', 'actif')->latest()->value('logement_id');
+        }
 
         $reclamation = Reclamation::create($data);
         return response()->json($reclamation, 201);

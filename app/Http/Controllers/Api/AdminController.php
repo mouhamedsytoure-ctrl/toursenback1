@@ -120,6 +120,9 @@ class AdminController extends Controller
         abort_unless($user->isAdmin(), 422, "Cet utilisateur n'est pas un admin.");
 
         $user->update(['is_active' => ! $user->is_active]);
+        if (! $user->is_active) {
+            $user->tokens()->delete(); // deconnexion immediate de toutes ses sessions
+        }
 
         return response()->json($user->load('adminPermissions'));
     }
@@ -132,6 +135,7 @@ class AdminController extends Controller
         abort_unless($user->isAdmin(), 422, "Cet utilisateur n'est pas un admin.");
         CodeSuppression::verifierOuAbort($request->input('code_suppression'));
 
+        $user->tokens()->delete();
         $user->delete();
 
         return response()->json(['message' => 'Admin supprime.']);

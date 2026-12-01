@@ -11,6 +11,8 @@ class LogementController extends Controller
 {
     public function index(Request $request)
     {
+        abort_unless($request->user()->isPersonnel(), 403);
+
         $query = Logement::query()->with('medias');
 
         if ($request->filled('immeuble_id')) {
@@ -26,8 +28,11 @@ class LogementController extends Controller
         return response()->json($query->orderByDesc('etage')->get());
     }
 
-    public function show(Logement $logement)
+    // charge le locataire en place : donnees personnelles, reserve au personnel
+    public function show(Request $request, Logement $logement)
     {
+        abort_unless($request->user()->isPersonnel(), 403);
+
         $logement->load(['medias', 'immeuble', 'contratActif.locataire']);
         return response()->json($logement);
     }

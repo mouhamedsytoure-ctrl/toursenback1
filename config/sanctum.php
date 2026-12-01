@@ -50,7 +50,8 @@ return [
     |
     */
 
-    'expiration' => null,
+    // 30 jours : un jeton vole (telephone perdu, ordinateur partage) ne reste pas valable a vie
+    'expiration' => (int) env('SANCTUM_EXPIRATION', 60 * 24 * 30),
 
     /*
     |--------------------------------------------------------------------------

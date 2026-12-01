@@ -38,6 +38,9 @@ class Contrat extends Model
         'signe_bailleur_le'          => 'datetime',
         'signe_preneur_le'           => 'datetime',
         'email_bienvenue_envoye_le'  => 'datetime',
+        // garde quelques heures/jours en attendant les signatures : chiffre (APP_KEY) pour
+        // qu'un export ou une fuite de la base ne livre pas les mots de passe en clair
+        'mot_de_passe_initial'       => 'encrypted',
     ];
 
     public function getEstEntierementSigneAttribute(): bool

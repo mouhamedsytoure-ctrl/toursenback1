@@ -42,7 +42,12 @@ class ContratStoreTest extends TestCase
         $res->assertCreated();
         $this->assertDatabaseHas('logements', ['id' => $logement->id, 'statut' => 'loue']);
         $this->assertDatabaseHas('users', ['role' => 'locataire']);
-        $this->assertSame('passer', $res->json('mot_de_passe'));
+        // mot de passe provisoire aleatoire (plus jamais le "passer" commun a tous)
+        $mdp = $res->json('mot_de_passe');
+        $this->assertMatchesRegularExpression('/^[a-z2-9]{5}-[a-z2-9]{5}$/', $mdp);
+        $this->assertNotSame('passer', $mdp);
+        $locataire = User::where('email', $res->json('email_connexion'))->firstOrFail();
+        $this->assertTrue(\Illuminate\Support\Facades\Hash::check($mdp, $locataire->password));
     }
 
     public function test_deux_locataires_du_meme_nom_ont_des_identifiants_de_connexion_differents(): void
