@@ -27,7 +27,7 @@ class ContratSignatureTest extends TestCase
         ]);
 
         Notification::fake();
-        $res = $this->actingAs($admin)->postJson('/api/contrats', [
+        $res = $this->actingAs($admin)->postJson('/api/contrats', $this->identite([
             'preneur_nom' => 'Diallo',
             'preneur_prenom' => 'Awa',
             'preneur_email' => 'awa.diallo@example.com',
@@ -35,7 +35,7 @@ class ContratSignatureTest extends TestCase
             'date_debut' => now()->toDateString(),
             'date_fin' => now()->addYear()->toDateString(),
             'montant_loyer' => 150000,
-        ])->assertCreated();
+        ]))->assertCreated();
 
         return Contrat::findOrFail($res->json('contrat.id'));
     }
@@ -72,15 +72,14 @@ class ContratSignatureTest extends TestCase
         ])->assertOk();
         Notification::assertNothingSent();
 
-        $res1 = $this->actingAs($locataire)->postJson("/api/contrats/{$contrat->id}/signer", [
-            'role' => 'preneur', 'signature' => self::FAUSSE_SIGNATURE,
-        ])->assertOk();
+        $res1 = $this->signerCommePreneur($locataire, '/api/contrats', $contrat->id, self::FAUSSE_SIGNATURE)->assertOk();
         $this->assertTrue($res1->json('email_envoye'));
 
-        // re-signer (correction) ne doit pas renvoyer un deuxieme mail
+        // une fois signe par les deux parties, le contrat est fige : re-signer est refuse
+        // (et aucun deuxieme mail ne part)
         $this->actingAs($locataire)->postJson("/api/contrats/{$contrat->id}/signer", [
-            'role' => 'preneur', 'signature' => self::FAUSSE_SIGNATURE,
-        ])->assertOk();
+            'role' => 'preneur', 'signature' => self::FAUSSE_SIGNATURE, 'code' => '123456', 'consentement' => true,
+        ])->assertStatus(422);
 
         Notification::assertSentOnDemandTimes(BienvenueLocataire::class, 1);
     }
@@ -109,9 +108,7 @@ class ContratSignatureTest extends TestCase
             'role' => 'bailleur', 'signature' => self::FAUSSE_SIGNATURE,
         ])->assertOk();
 
-        $res = $this->actingAs($locataire)->postJson("/api/contrats/{$contrat->id}/signer", [
-            'role' => 'preneur', 'signature' => self::FAUSSE_SIGNATURE,
-        ]);
+        $res = $this->signerCommePreneur($locataire, '/api/contrats', $contrat->id, self::FAUSSE_SIGNATURE);
 
         $res->assertOk();
         $this->assertTrue($res->json('est_entierement_signe'));
@@ -129,9 +126,7 @@ class ContratSignatureTest extends TestCase
         ])->assertOk();
 
         // le meme membre du personnel recueille aussi la signature du locataire, present sur place
-        $res = $this->actingAs($admin)->postJson("/api/contrats/{$contrat->id}/signer", [
-            'role' => 'preneur', 'signature' => self::FAUSSE_SIGNATURE,
-        ]);
+        $res = $this->signerCommePreneur($admin, '/api/contrats', $contrat->id, self::FAUSSE_SIGNATURE);
 
         $res->assertOk();
         $this->assertTrue($res->json('est_entierement_signe'));
@@ -148,9 +143,7 @@ class ContratSignatureTest extends TestCase
         $this->actingAs($admin)->postJson("/api/contrats/{$contrat->id}/signer", [
             'role' => 'bailleur', 'signature' => self::FAUSSE_SIGNATURE,
         ])->assertOk();
-        $this->actingAs($locataire)->postJson("/api/contrats/{$contrat->id}/signer", [
-            'role' => 'preneur', 'signature' => self::FAUSSE_SIGNATURE,
-        ])->assertOk();
+        $this->signerCommePreneur($locataire, '/api/contrats', $contrat->id, self::FAUSSE_SIGNATURE)->assertOk();
 
         Notification::assertSentOnDemand(\App\Notifications\ContratSigneCopieAgence::class);
     }
@@ -165,8 +158,10 @@ class ContratSignatureTest extends TestCase
             'role' => 'bailleur', 'signature' => self::FAUSSE_SIGNATURE,
         ])->assertOk();
 
+        // ni demander un code, ni signer
+        $this->actingAs($autreLocataire)->postJson("/api/contrats/{$contrat->id}/code-signature")->assertForbidden();
         $res = $this->actingAs($autreLocataire)->postJson("/api/contrats/{$contrat->id}/signer", [
-            'role' => 'preneur', 'signature' => self::FAUSSE_SIGNATURE,
+            'role' => 'preneur', 'signature' => self::FAUSSE_SIGNATURE, 'code' => '123456', 'consentement' => true,
         ]);
 
         $res->assertForbidden();
@@ -209,9 +204,7 @@ class ContratSignatureTest extends TestCase
         $this->actingAs($admin)->postJson("/api/contrats/{$contrat->id}/signer", [
             'role' => 'bailleur', 'signature' => self::FAUSSE_SIGNATURE,
         ])->assertOk();
-        $this->actingAs($locataire)->postJson("/api/contrats/{$contrat->id}/signer", [
-            'role' => 'preneur', 'signature' => self::FAUSSE_SIGNATURE,
-        ])->assertOk();
+        $this->signerCommePreneur($locataire, '/api/contrats', $contrat->id, self::FAUSSE_SIGNATURE)->assertOk();
 
         $res = $this->actingAs($admin)->postJson("/api/contrats/{$contrat->id}/envoyer-invitation-signature");
 

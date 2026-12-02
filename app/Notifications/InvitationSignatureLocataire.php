@@ -17,7 +17,7 @@ class InvitationSignatureLocataire extends Notification implements ShouldQueue
     public function __construct(
         public string $nom,
         public string $emailConnexion,
-        public string $motDePasse,
+        public ?string $motDePasse,
     ) {
     }
 
@@ -30,16 +30,22 @@ class InvitationSignatureLocataire extends Notification implements ShouldQueue
     {
         $frontend = rtrim(config('app.frontend_url'), '/');
 
-        return (new MailMessage)
+        $message = (new MailMessage)
             ->subject('Votre contrat SITS est prêt à signer')
             ->greeting('Bonjour ' . $this->nom . ',')
             ->line("Votre contrat de location a été préparé et signé par l'agence SITS.")
-            ->line("Il ne manque plus que votre signature pour le finaliser. Connectez-vous depuis votre téléphone ou un ordinateur, ouvrez l'onglet Contrat, et signez directement à l'écran.")
+            ->line("Il ne manque plus que votre signature pour le finaliser. Connectez-vous depuis votre téléphone ou un ordinateur : le contrat s'affiche, vous le lisez, puis vous le signez à l'écran après avoir saisi un code de confirmation envoyé sur cette adresse email.")
             ->action('Me connecter et signer', $frontend)
             ->line('Vos identifiants de connexion :')
-            ->line("Identifiant : **{$this->emailConnexion}**")
-            ->line("Mot de passe provisoire : **{$this->motDePasse}**")
-            ->line('Merci de changer ce mot de passe dès votre première connexion, depuis votre espace.')
-            ->line('Une fois signé, vous recevrez le contrat complet par email.');
+            ->line("Identifiant : **{$this->emailConnexion}**");
+
+        if ($this->motDePasse !== null) {
+            $message->line("Mot de passe provisoire : **{$this->motDePasse}**")
+                ->line('Merci de changer ce mot de passe dès votre première connexion, depuis votre espace.');
+        } else {
+            $message->line("Mot de passe : celui qui vous a déjà été communiqué. En cas d'oubli, contactez votre agence pour le réinitialiser.");
+        }
+
+        return $message->line('Une fois signé, vous recevrez le contrat complet par email.');
     }
 }

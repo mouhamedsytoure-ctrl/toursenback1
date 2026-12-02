@@ -125,13 +125,13 @@ class SecuriteAccesTest extends TestCase
 
         $mdps = [];
         foreach ($logements as $i => $logement) {
-            $res = $this->actingAs($patron)->postJson('/api/contrats/deja-present', [
+            $res = $this->actingAs($patron)->postJson('/api/contrats/deja-present', $this->identite([
                 'preneur_nom' => 'Sow', 'preneur_prenom' => "Ami{$i}",
                 'preneur_email' => "ami{$i}@example.com", 'preneur_telephone' => '77 000 00 0' . $i,
                 'logement_id' => $logement->id,
                 'date_debut' => '2023-01-01', 'date_fin' => '2027-01-01',
                 'montant_loyer' => 75000, 'caution' => 150000, 'jour_echeance' => 10,
-            ])->assertCreated();
+            ]))->assertCreated();
 
             $mdp = $res->json('mot_de_passe');
             $this->assertNotSame('passer', $mdp);
@@ -177,9 +177,9 @@ class SecuriteAccesTest extends TestCase
             'date_debut' => '2024-01-01', 'date_fin' => '2027-01-01', 'montant_loyer' => 100000,
         ];
 
-        $this->actingAs($patron)->postJson('/api/contrats/deja-present', [...$commun, 'preneur_email' => 'i1@example.com'])
+        $this->actingAs($patron)->postJson('/api/contrats/deja-present', $this->identite([...$commun, 'preneur_email' => 'i1@example.com']))
             ->assertUnprocessable();
-        $this->actingAs($patron)->postJson('/api/contrats', [...$commun, 'preneur_email' => 'i2@example.com'])
+        $this->actingAs($patron)->postJson('/api/contrats', $this->identite([...$commun, 'preneur_email' => 'i2@example.com']))
             ->assertUnprocessable();
         $this->assertSame(1, Contrat::where('logement_id', $logementOccupe->id)->count());
     }
@@ -193,11 +193,11 @@ class SecuriteAccesTest extends TestCase
             'type' => 'studio', 'loyer' => 75000, 'statut' => 'disponible',
         ]);
 
-        $res = $this->actingAs($patron)->postJson('/api/contrats', [
+        $res = $this->actingAs($patron)->postJson('/api/contrats', $this->identite([
             'preneur_nom' => 'Ba', 'preneur_email' => 'ba@example.com', 'logement_id' => $logement->id,
             'date_debut' => now()->toDateString(), 'date_fin' => now()->addYear()->toDateString(),
             'montant_loyer' => 75000,
-        ])->assertCreated();
+        ]))->assertCreated();
 
         $brut = DB::table('contrats')->where('id', $res->json('contrat.id'))->value('mot_de_passe_initial');
         $this->assertNotSame($res->json('mot_de_passe'), $brut);

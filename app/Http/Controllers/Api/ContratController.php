@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Avenant;
 use App\Models\CodeSuppression;
 use App\Models\Contrat;
+use App\Models\Document;
 use App\Models\Logement;
 use App\Models\Media;
 use App\Models\Paiement;
@@ -13,8 +15,15 @@ use App\Models\SignatureAgence;
 use App\Models\User;
 use App\Notifications\BienvenueLocataire;
 use App\Notifications\ContratSigneCopieAgence;
+use App\Notifications\DocumentASigner;
+use App\Notifications\DocumentSigneLocataire;
 use App\Notifications\InvitationSignatureLocataire;
+use App\Services\BailPdf;
+use App\Services\Signatures;
+use App\Support\Identite;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
@@ -29,38 +38,155 @@ class ContratController extends Controller
             || $request->user()->hasPermission('locataires', $action);
     }
 
-    // bloque la creation si ce locataire (meme piece, meme email de contact, ou meme
-    // nom+prenom) a deja un contrat non archive ailleurs dans l'application
-    private function verifierDoublon(array $data): void
+    // Regles communes aux deux formulaires (nouveau locataire / deja en place) : une
+    // identite complete et verifiable, sinon pas de controle de doublon possible.
+    private function reglesIdentite(): array
     {
-        $nom    = mb_strtolower(trim($data['preneur_nom'] ?? ''));
+        $dataUrl = 'regex:#^data:(image/(jpeg|png|webp)|application/pdf);base64,#';
+        return [
+            'preneur_nom'              => ['required', 'string', 'max:255'],
+            'preneur_prenom'           => ['required', 'string', 'max:255'],
+            'preneur_civilite'         => ['nullable', 'string', 'max:50'],
+            'preneur_telephone'        => ['required', 'string', 'max:30', function ($attr, $valeur, $fail) {
+                if (Identite::telephone($valeur) === null) {
+                    $fail('Numéro de téléphone invalide (ex : 77 123 45 67 ou +221 77 123 45 67).');
+                }
+            }],
+            'preneur_email'            => ['required', 'email', 'max:255'], // contact reel, pas l'identifiant de connexion
+            'preneur_adresse'          => ['nullable', 'string', 'max:255'],
+            'preneur_profession'       => ['nullable', 'string', 'max:255'],
+            'preneur_nationalite'      => ['nullable', 'string', 'max:255'],
+            'preneur_date_naissance'   => ['required', 'date', 'after:1900-01-01', 'before_or_equal:' . now()->subYears(18)->toDateString()],
+            'preneur_lieu_naissance'   => ['nullable', 'string', 'max:255'],
+            'preneur_piece_type'       => ['required', 'in:cni,passeport,permis,carte_sejour,autre'],
+            'preneur_piece_numero'     => ['required', 'string', 'max:40', function ($attr, $valeur, $fail) {
+                $n = Identite::piece($valeur);
+                if ($n === null || strlen($n) < 5 || strlen($n) > 30) {
+                    $fail("Numéro de pièce d'identité invalide (5 à 30 lettres ou chiffres).");
+                }
+            }],
+            'preneur_piece_expiration' => ['required', 'date', 'after_or_equal:today'],
+            // ~6 Mo une fois decode : largement assez pour une photo compressee ou un PDF
+            'piece_recto'              => ['required', 'string', 'max:8000000', $dataUrl],
+            'piece_verso'              => ['nullable', 'required_if:preneur_piece_type,cni', 'string', 'max:8000000', $dataUrl],
+        ];
+    }
+
+    private function messagesIdentite(): array
+    {
+        return [
+            'preneur_nom.required'                    => 'Le nom est obligatoire.',
+            'preneur_prenom.required'                 => 'Le prénom est obligatoire.',
+            'preneur_telephone.required'              => 'Le téléphone est obligatoire.',
+            'preneur_email.required'                  => "L'email de contact est obligatoire.",
+            'preneur_email.email'                     => "L'email de contact n'est pas valide.",
+            'preneur_date_naissance.required'         => 'La date de naissance est obligatoire.',
+            'preneur_date_naissance.before_or_equal'  => 'Le locataire doit être majeur (18 ans au moins).',
+            'preneur_date_naissance.after'            => 'Date de naissance invalide.',
+            'preneur_piece_type.required'             => "Le type de pièce d'identité est obligatoire.",
+            'preneur_piece_numero.required'           => "Le numéro de pièce d'identité est obligatoire.",
+            'preneur_piece_expiration.required'       => "La date d'expiration de la pièce est obligatoire.",
+            'preneur_piece_expiration.after_or_equal' => "La pièce d'identité est expirée : demandez une pièce en cours de validité.",
+            'piece_recto.required'                    => "Le scan (ou la photo) du recto de la pièce d'identité est obligatoire.",
+            'piece_recto.regex'                       => 'Le recto doit être une image (JPG, PNG, WEBP) ou un PDF.',
+            'piece_recto.max'                         => 'Le fichier du recto est trop lourd (6 Mo maximum).',
+            'piece_verso.required_if'                 => "Le verso de la carte nationale d'identité est obligatoire.",
+            'piece_verso.regex'                       => 'Le verso doit être une image (JPG, PNG, WEBP) ou un PDF.',
+            'piece_verso.max'                         => 'Le fichier du verso est trop lourd (6 Mo maximum).',
+            'date_fin.after'                          => 'La date de fin doit être après la date de début.',
+        ];
+    }
+
+    // Recherche, parmi les contrats non archives, une personne deja enregistree avec la
+    // meme piece, le meme email, le meme telephone, ou le meme nom + prenom + annee de
+    // naissance. Comparaison sur les valeurs normalisees : "77 123 45 67" = "+221771234567".
+    private function trouverDoublons(array $data, ?int $exclureContratId = null): array
+    {
+        $base = Contrat::whereNull('archived_at')
+            ->when($exclureContratId, fn ($q) => $q->where('id', '!=', $exclureContratId));
+        $qui = fn (Contrat $c) => "contrat n°{$c->id} — " . $c->nomComplet();
+        $doublons = [];
+
+        if ($piece = Identite::piece($data['preneur_piece_numero'] ?? null)) {
+            if ($c = (clone $base)->where('preneur_piece_norm', $piece)->first()) {
+                $doublons[] = ['champ' => 'preneur_piece_numero', 'message' => "Ce numéro de pièce d'identité est déjà utilisé ({$qui($c)})."];
+            }
+        }
+        if ($email = Identite::email($data['preneur_email'] ?? null)) {
+            if ($c = (clone $base)->whereRaw('LOWER(TRIM(preneur_email)) = ?', [$email])->first()) {
+                $doublons[] = ['champ' => 'preneur_email', 'message' => "Cet email de contact est déjà utilisé ({$qui($c)})."];
+            }
+        }
+        if ($tel = Identite::telephone($data['preneur_telephone'] ?? null)) {
+            if ($c = (clone $base)->where('preneur_telephone_norm', $tel)->first()) {
+                $doublons[] = ['champ' => 'preneur_telephone', 'message' => "Ce numéro de téléphone est déjà utilisé ({$qui($c)})."];
+            }
+        }
+
+        // nom + prenom seuls ne suffisent pas (homonymes reels) : il faut aussi la meme
+        // annee de naissance pour ne pas bloquer deux personnes differentes du meme nom
+        $nom = mb_strtolower(trim($data['preneur_nom'] ?? ''));
         $prenom = mb_strtolower(trim($data['preneur_prenom'] ?? ''));
-        $email  = mb_strtolower(trim($data['preneur_email'] ?? ''));
-        $piece  = mb_strtolower(trim($data['preneur_piece_numero'] ?? ''));
-
-        $base = Contrat::whereNull('archived_at');
-
-        if ($piece !== '') {
-            $existant = (clone $base)->whereRaw('LOWER(preneur_piece_numero) = ?', [$piece])->first();
-            abort_if($existant !== null, 422, "Ce numero de piece d'identite est deja utilise par un autre locataire (contrat #{$existant?->id} — {$existant?->preneur_prenom} {$existant?->preneur_nom}).");
-        }
-
-        if ($email !== '') {
-            $existant = (clone $base)->whereRaw('LOWER(preneur_email) = ?', [$email])->first();
-            abort_if($existant !== null, 422, "Cet email de contact est deja utilise par un autre locataire (contrat #{$existant?->id} — {$existant?->preneur_prenom} {$existant?->preneur_nom}).");
-        }
-
-        // nom + prenom seuls ne suffisent pas (homonymes reels), on exige aussi la meme
-        // annee de naissance pour eviter de bloquer deux personnes differentes du meme nom
         $naissance = trim($data['preneur_date_naissance'] ?? '');
         if ($nom !== '' && $prenom !== '' && $naissance !== '') {
             $annee = substr($naissance, 0, 4);
-            $existant = (clone $base)
+            $c = (clone $base)
                 ->whereRaw('LOWER(preneur_nom) = ?', [$nom])
                 ->whereRaw('LOWER(preneur_prenom) = ?', [$prenom])
-                ->whereBetween('preneur_date_naissance', ["{$annee}-01-01", "{$annee}-12-31"])
+                ->whereBetween('preneur_date_naissance', ["{$annee}-01-01", "{$annee}-12-31 23:59:59"])
                 ->first();
-            abort_if($existant !== null, 422, "Un locataire avec le meme nom, prenom et annee de naissance a deja un contrat (contrat #{$existant?->id}).");
+            if ($c) {
+                $doublons[] = ['champ' => 'preneur_nom', 'message' => "Une personne avec le même nom, prénom et année de naissance a déjà un contrat ({$qui($c)})."];
+            }
+        }
+
+        return $doublons;
+    }
+
+    private function verifierDoublon(array $data, ?int $exclureContratId = null): void
+    {
+        $doublons = $this->trouverDoublons($data, $exclureContratId);
+        abort_if($doublons !== [], 422, implode(' ', array_column($doublons, 'message')));
+    }
+
+    // verification a la volee pendant la saisie, avant meme d'envoyer le formulaire
+    public function verifierDoublonSaisie(Request $request)
+    {
+        abort_unless($this->peutGerer($request, 'create'), 403);
+        $data = $request->only(['preneur_nom', 'preneur_prenom', 'preneur_email', 'preneur_telephone', 'preneur_piece_numero', 'preneur_date_naissance']);
+        return response()->json(['doublons' => $this->trouverDoublons($data)]);
+    }
+
+    // verification + creation sous un verrou : deux agents qui enregistrent la meme
+    // personne en meme temps ne peuvent pas passer tous les deux le controle
+    private function sousVerrou(callable $fn)
+    {
+        try {
+            return Cache::lock('creation-locataire', 20)->block(10, $fn);
+        } catch (LockTimeoutException) {
+            abort(503, 'Une autre création de locataire est en cours. Réessayez dans quelques secondes.');
+        }
+    }
+
+    private function enregistrerPieces(Contrat $contrat, array $data, ?int $par): void
+    {
+        foreach (['piece_recto', 'piece_verso'] as $type) {
+            if (empty($data[$type])) continue;
+            $decode = Document::decoderDataUrl($data[$type]);
+            abort_if($decode === null, 422, "Fichier de pièce d'identité illisible ({$type}).");
+            Document::enregistrer($contrat, $type, $decode[0], $decode[1], $par);
+        }
+    }
+
+    // signature d'agence enregistree : apposee tout de suite, avec sa trace
+    private function appliquerSignatureParDefaut(Contrat $contrat, Request $request): void
+    {
+        if ($defaut = SignatureAgence::actuelle()) {
+            $contrat->update([
+                'signature_bailleur' => $defaut->signature,
+                'signe_bailleur_le'  => now(),
+                'preuve_bailleur'    => Signatures::preuve($request, 'signature_par_defaut'),
+            ]);
         }
     }
 
@@ -103,49 +229,23 @@ class ContratController extends Controller
     public function show(Request $request, Contrat $contrat)
     {
         $this->autoriserLecture($request, $contrat);
-        $contrat->load('locataire', 'logement.immeuble', 'paiements', 'medias');
+        $contrat->load([
+            'locataire', 'logement.immeuble', 'paiements', 'medias', 'avenants',
+            // metadonnees seulement : le contenu (lourd) est servi par documentFichier()
+            'documents' => fn ($q) => $q->select('id', 'documentable_type', 'documentable_id', 'type', 'mime', 'taille', 'sha256', 'created_at'),
+        ]);
         return response()->json($contrat);
     }
 
-    public function store(Request $request)
+    // compte locataire + contrat, dans une transaction ; identite normalisee pour les doublons
+    private function creerContrat(array $data, string $plain, array $extra, ?int $par): Contrat
     {
-        abort_unless($this->peutGerer($request, 'create'), 403);
-
-        $data = $request->validate([
-            'preneur_nom'            => ['required', 'string', 'max:255'],
-            'preneur_prenom'         => ['nullable', 'string', 'max:255'],
-            'preneur_civilite'       => ['nullable', 'string', 'max:50'],
-            'preneur_telephone'      => ['nullable', 'string', 'max:255'],
-            'preneur_email'          => ['required', 'email'], // contact reel, pas l'identifiant de connexion
-            'preneur_adresse'        => ['nullable', 'string', 'max:255'],
-            'preneur_profession'     => ['nullable', 'string', 'max:255'],
-            'preneur_nationalite'    => ['nullable', 'string', 'max:255'],
-            'preneur_date_naissance' => ['nullable', 'date'],
-            'preneur_lieu_naissance' => ['nullable', 'string', 'max:255'],
-            'preneur_piece_type'     => ['nullable', 'in:cni,passeport,permis,autre'],
-            'preneur_piece_numero'   => ['nullable', 'string', 'max:255'],
-            'composition'            => ['nullable', 'string', 'max:255'],
-            'usage'                  => ['nullable', 'string', 'max:100'],
-            'password'               => ['nullable', 'string', 'min:6'],
-            'logement_id'            => ['required', 'exists:logements,id'],
-            'date_debut'             => ['required', 'date'],
-            'date_fin'               => ['required', 'date', 'after:date_debut'],
-            'montant_loyer'          => ['required', 'numeric', 'min:0'],
-            'caution'                => ['nullable', 'numeric', 'min:0'],
-            'jour_echeance'          => ['nullable', 'integer', 'between:1,31'],
-        ]);
-
-        $this->verifierDoublon($data);
-        $this->verifierLogementLibre((int) $data['logement_id']);
-
-        $plain = $request->filled('password') ? $data['password'] : User::genererMotDePasse();
         $nomComplet = trim(($data['preneur_prenom'] ?? '') . ' ' . $data['preneur_nom']);
-        $emailConnexion = User::genererEmailConnexion($nomComplet);
 
-        $res = DB::transaction(function () use ($data, $plain, $nomComplet, $emailConnexion) {
+        return DB::transaction(function () use ($data, $plain, $nomComplet, $extra, $par) {
             $user = User::create([
                 'name'      => $nomComplet,
-                'email'     => $emailConnexion,
+                'email'     => User::genererEmailConnexion($nomComplet),
                 'telephone' => $data['preneur_telephone'] ?? null,
                 'password'  => Hash::make($plain),
                 'role'      => 'locataire',
@@ -153,45 +253,71 @@ class ContratController extends Controller
             ]);
 
             $contrat = Contrat::create([
-                'logement_id'            => $data['logement_id'],
-                'user_id'                => $user->id,
-                'preneur_nom'            => $data['preneur_nom'],
-                'preneur_prenom'         => $data['preneur_prenom'] ?? null,
-                'preneur_civilite'       => $data['preneur_civilite'] ?? null,
-                'preneur_telephone'      => $data['preneur_telephone'] ?? null,
-                'preneur_email'          => $data['preneur_email'],
-                'preneur_adresse'        => $data['preneur_adresse'] ?? null,
-                'preneur_profession'     => $data['preneur_profession'] ?? null,
-                'preneur_nationalite'    => $data['preneur_nationalite'] ?? null,
-                'preneur_date_naissance' => $data['preneur_date_naissance'] ?? null,
-                'preneur_lieu_naissance' => $data['preneur_lieu_naissance'] ?? null,
-                'preneur_piece_type'     => $data['preneur_piece_type'] ?? null,
-                'preneur_piece_numero'   => $data['preneur_piece_numero'] ?? null,
-                'composition'            => $data['composition'] ?? null,
-                'usage'                  => $data['usage'] ?? null,
-                'date_debut'             => $data['date_debut'],
-                'date_fin'               => $data['date_fin'],
-                'montant_loyer'          => $data['montant_loyer'],
-                'caution'                => $data['caution'] ?? 0,
-                'jour_echeance'          => $data['jour_echeance'] ?? 5,
-                'statut'                 => 'actif',
-            ]);
+                'logement_id'              => $data['logement_id'],
+                'user_id'                  => $user->id,
+                'preneur_nom'              => trim($data['preneur_nom']),
+                'preneur_prenom'           => trim($data['preneur_prenom'] ?? '') ?: null,
+                'preneur_civilite'         => $data['preneur_civilite'] ?? null,
+                'preneur_telephone'        => $data['preneur_telephone'] ?? null,
+                'preneur_telephone_norm'   => Identite::telephone($data['preneur_telephone'] ?? null),
+                'preneur_email'            => Identite::email($data['preneur_email']),
+                'preneur_adresse'          => $data['preneur_adresse'] ?? null,
+                'preneur_profession'       => $data['preneur_profession'] ?? null,
+                'preneur_nationalite'      => $data['preneur_nationalite'] ?? null,
+                'preneur_date_naissance'   => $data['preneur_date_naissance'] ?? null,
+                'preneur_lieu_naissance'   => $data['preneur_lieu_naissance'] ?? null,
+                'preneur_piece_type'       => $data['preneur_piece_type'] ?? null,
+                'preneur_piece_numero'     => isset($data['preneur_piece_numero']) ? strtoupper(trim($data['preneur_piece_numero'])) : null,
+                'preneur_piece_norm'       => Identite::piece($data['preneur_piece_numero'] ?? null),
+                'preneur_piece_expiration' => $data['preneur_piece_expiration'] ?? null,
+                'composition'              => $data['composition'] ?? null,
+                'usage'                    => $data['usage'] ?? null,
+                'date_debut'               => $data['date_debut'],
+                'date_fin'                 => $data['date_fin'],
+                'montant_loyer'            => $data['montant_loyer'],
+                'caution'                  => $data['caution'] ?? 0,
+                'jour_echeance'            => $data['jour_echeance'] ?? 5,
+                'statut'                   => 'actif',
+            ] + $extra);
 
+            $this->enregistrerPieces($contrat, $data, $par);
             Logement::where('id', $data['logement_id'])->update(['statut' => 'loue']);
-            return [$user, $contrat];
+            return $contrat;
         });
+    }
 
-        $contrat = $res[1];
+    public function store(Request $request)
+    {
+        abort_unless($this->peutGerer($request, 'create'), 403);
+
+        $data = $request->validate($this->reglesIdentite() + [
+            'composition'   => ['nullable', 'string', 'max:255'],
+            'usage'         => ['nullable', 'string', 'max:100'],
+            'password'      => ['nullable', 'string', 'min:8'],
+            'logement_id'   => ['required', 'exists:logements,id'],
+            'date_debut'    => ['required', 'date'],
+            'date_fin'      => ['required', 'date', 'after:date_debut'],
+            'montant_loyer' => ['required', 'numeric', 'min:0'],
+            'caution'       => ['nullable', 'numeric', 'min:0'],
+            'jour_echeance' => ['nullable', 'integer', 'between:1,31'],
+        ], $this->messagesIdentite());
+
+        $plain = $request->filled('password') ? $data['password'] : User::genererMotDePasse();
+
+        $contrat = $this->sousVerrou(function () use ($data, $plain, $request) {
+            $this->verifierDoublon($data);
+            $this->verifierLogementLibre((int) $data['logement_id']);
+            return $this->creerContrat($data, $plain, [], $request->user()->id);
+        });
+        $emailConnexion = $contrat->locataire->email;
+
         // conserve le mot de passe le temps que les deux signatures soient posees ;
         // le mail (qui le rappelle) ne part qu'a ce moment-la, voir envoyerMailSiEntierementSigne()
         $contrat->update(['mot_de_passe_initial' => $plain]);
 
         // si une signature d'agence par defaut est enregistree, le contrat est signe
         // cote bailleur tout de suite, sans repasser par le pave de signature
-        $signatureParDefaut = SignatureAgence::actuelle();
-        if ($signatureParDefaut) {
-            $this->signerCommeBailleur($contrat, $signatureParDefaut->signature);
-        }
+        $this->appliquerSignatureParDefaut($contrat, $request);
 
         return response()->json([
             'contrat'         => $contrat->fresh()->load('logement.immeuble'),
@@ -201,16 +327,8 @@ class ContratController extends Controller
         ], 201);
     }
 
-    private function signerCommeBailleur(Contrat $contrat, string $signature): void
-    {
-        $contrat->update([
-            'signature_bailleur' => $signature,
-            'signe_bailleur_le'  => now(),
-        ]);
-    }
-
-    // envoie le mail de bienvenue (contrat signe en piece jointe + identifiants) une fois
-    // que le bailleur ET le preneur ont tous les deux signe ; sans effet sinon, ou si deja envoye
+    // Une fois les deux signatures posees : fige le PDF definitif (avec certificat) puis
+    // l'envoie au locataire et a l'agence. Sans effet si deja envoye ou pas encore signe.
     private function envoyerMailSiEntierementSigne(Contrat $contrat): bool
     {
         $contrat = $contrat->fresh();
@@ -222,32 +340,35 @@ class ContratController extends Controller
         }
 
         try {
-            $contratCharge = $contrat->load('logement.immeuble');
-            $contratPdfBrut = Pdf::loadView('contrats.bail', $this->construireDonneesBail($contratCharge))
-                ->setPaper('a4')->output();
             // base64 : le binaire brut n'est pas forcement de l'UTF-8 valide, et le job
             // (ShouldQueue) doit pouvoir etre serialise en JSON pour la table jobs
-            $contratPdf = base64_encode($contratPdfBrut);
-            $nomComplet = trim(($contrat->preneur_prenom ?? '') . ' ' . $contrat->preneur_nom);
+            $pdf = Signatures::figerContrat($contrat)->contenu;
+            $nomComplet = $contrat->nomComplet();
 
-            Notification::route('mail', $contrat->preneur_email)
-                ->notify(new BienvenueLocataire(
-                    $nomComplet,
-                    $contrat->locataire?->email ?? '',
-                    $contrat->mot_de_passe_initial ?? 'passer',
-                    $contratPdf,
-                ));
+            if ($contrat->deja_en_place) {
+                // il a deja recu ses identifiants a la creation de son espace
+                Notification::route('mail', $contrat->preneur_email)
+                    ->notify(new DocumentSigneLocataire($nomComplet, $pdf, 'contrat'));
+            } else {
+                Notification::route('mail', $contrat->preneur_email)
+                    ->notify(new BienvenueLocataire(
+                        $nomComplet,
+                        $contrat->locataire?->email ?? '',
+                        $contrat->mot_de_passe_initial,
+                        $pdf,
+                    ));
+            }
 
             // l'agence recoit le meme exemplaire, pour archive
             if ($agenceEmail = config('app.agence_email')) {
                 Notification::route('mail', $agenceEmail)
-                    ->notify(new ContratSigneCopieAgence($nomComplet, $contratPdf));
+                    ->notify(new ContratSigneCopieAgence($nomComplet, $pdf));
             }
 
             $contrat->update(['email_bienvenue_envoye_le' => now(), 'mot_de_passe_initial' => null]);
             return true;
         } catch (\Throwable $e) {
-            Log::warning("Echec envoi email de bienvenue (contrat entierement signe) pour le contrat {$contrat->id}: " . $e->getMessage());
+            Log::warning("Echec envoi email (contrat entierement signe) pour le contrat {$contrat->id}: " . $e->getMessage());
             return false;
         }
     }
@@ -258,17 +379,17 @@ class ContratController extends Controller
     public function envoyerInvitationSignature(Request $request, Contrat $contrat)
     {
         abort_unless($this->peutGerer($request, 'create'), 403);
-        abort_if(! $contrat->signature_bailleur, 422, "L'agence n'a pas encore signe ce contrat.");
-        abort_if($contrat->signature_preneur, 422, 'Le locataire a deja signe ce contrat.');
+        abort_if($contrat->mode_signature === 'papier', 422, 'Ce contrat est un bail papier déjà signé.');
+        abort_if(! $contrat->signature_bailleur, 422, "L'agence n'a pas encore signé ce contrat.");
+        abort_if($contrat->signature_preneur, 422, 'Le locataire a déjà signé ce contrat.');
 
         $emailEnvoye = true;
         try {
-            $nomComplet = trim(($contrat->preneur_prenom ?? '') . ' ' . $contrat->preneur_nom);
             Notification::route('mail', $contrat->preneur_email)
                 ->notify(new InvitationSignatureLocataire(
-                    $nomComplet,
+                    $contrat->nomComplet(),
                     $contrat->locataire?->email ?? '',
-                    $contrat->mot_de_passe_initial ?? 'passer',
+                    $contrat->mot_de_passe_initial, // null si deja communique : jamais un mot de passe invente
                 ));
             $contrat->update(['email_invitation_envoye_le' => now()]);
         } catch (\Throwable $e) {
@@ -279,36 +400,71 @@ class ContratController extends Controller
         return response()->json(['email_envoye' => $emailEnvoye]);
     }
 
+    private function verifierSignable(Contrat $contrat): void
+    {
+        abort_if($contrat->mode_signature === 'papier', 422, 'Ce contrat est un bail papier déjà signé : pas de signature électronique.');
+        abort_if($contrat->archived_at !== null, 422, 'Ce contrat est archivé.');
+        abort_if($contrat->statut !== 'actif', 422, "Ce contrat n'est plus actif.");
+    }
+
+    // code a usage unique envoye a l'email de contact du locataire, a saisir pour signer.
+    // Demande par le locataire lui-meme, ou par l'agence quand il signe sur place (le code
+    // arrive alors sur SON telephone : l'agent ne peut pas signer a sa place).
+    public function codeSignature(Request $request, Contrat $contrat)
+    {
+        $estLeLocataire = $contrat->user_id === $request->user()->id;
+        abort_unless($estLeLocataire || $this->peutGerer($request, 'create'), 403);
+        $this->verifierSignable($contrat);
+        abort_if(! $contrat->signature_bailleur, 422, "L'agence n'a pas encore signé ce contrat.");
+        abort_if($contrat->signature_preneur, 422, 'Ce contrat est déjà signé par le locataire.');
+
+        $envoyeA = Signatures::envoyerCode($contrat, $contrat, 'votre contrat de location n°' . $contrat->id, $request->user());
+        return response()->json(['envoye_a' => $envoyeA, 'valable_minutes' => Signatures::VALIDITE_MINUTES]);
+    }
+
     // signature electronique (image dessinee a la main, capturee cote front en base64).
-    // Le mail de bienvenue (contrat signe + identifiants) ne part qu'une fois le bailleur
-    // ET le preneur signes tous les deux — pratique pour une signature sur place, ensemble,
-    // a l'agence : le mail final contient alors directement le contrat entierement signe.
+    // Bailleur : un membre habilite de l'agence. Preneur : le locataire, qui doit avoir coche
+    // "j'ai lu et j'accepte" ET saisi le code recu par email — depuis chez lui ou sur place.
+    // Une fois le preneur signe, le document est fige : plus aucune signature modifiable.
     public function signer(Request $request, Contrat $contrat)
     {
         $data = $request->validate([
-            'role'                => ['required', 'in:bailleur,preneur'],
-            'signature'           => ['required', 'string', 'max:400000', 'regex:/^data:image\/png;base64,/'],
-            'enregistrer_defaut'  => ['nullable', 'boolean'], // sauvegarder comme signature d'agence reutilisable
+            'role'               => ['required', 'in:bailleur,preneur'],
+            'signature'          => ['required', 'string', 'max:400000', 'regex:/^data:image\/png;base64,/'],
+            'enregistrer_defaut' => ['nullable', 'boolean'], // sauvegarder comme signature d'agence reutilisable
+            'code'               => ['nullable', 'string', 'max:10'],
+            'consentement'       => ['nullable', 'boolean'],
+        ], [
+            'signature.regex' => 'La signature doit être une image PNG.',
         ]);
+        $this->verifierSignable($contrat);
+        abort_if($contrat->signature_preneur, 422, 'Ce contrat est déjà signé par les deux parties : il ne peut plus être modifié.');
 
         if ($data['role'] === 'bailleur') {
             abort_unless($this->peutGerer($request, 'create'), 403);
 
-            $this->signerCommeBailleur($contrat, $data['signature']);
+            $contrat->update([
+                'signature_bailleur' => $data['signature'],
+                'signe_bailleur_le'  => now(),
+                'preuve_bailleur'    => Signatures::preuve($request, 'agence'),
+            ]);
 
             if ($request->boolean('enregistrer_defaut')) {
                 SignatureAgence::enregistrer($data['signature'], $request->user()->name);
             }
         } else {
-            // le locataire signe lui-meme depuis son espace, ou un membre du personnel recueille
-            // sa signature en direct (meme appareil, signature sur place a l'agence)
             $estLeLocataire = $contrat->user_id === $request->user()->id;
             abort_unless($estLeLocataire || $this->peutGerer($request, 'create'), 403);
-            abort_if(! $contrat->signature_bailleur, 422, "L'agence n'a pas encore signe ce contrat.");
+            abort_if(! $contrat->signature_bailleur, 422, "L'agence n'a pas encore signé ce contrat.");
+            abort_unless($request->boolean('consentement'), 422, "Le locataire doit cocher « J'ai lu l'intégralité du contrat et je l'accepte ».");
+            abort_if(empty($data['code']), 422, 'Saisissez le code de signature reçu par email.');
+
+            $code = Signatures::verifierCode($contrat, $data['code']);
 
             $contrat->update([
                 'signature_preneur' => $data['signature'],
                 'signe_preneur_le'  => now(),
+                'preuve_preneur'    => Signatures::preuve($request, $estLeLocataire ? 'a_distance' : 'sur_place', $code, true),
             ]);
         }
 
@@ -317,76 +473,118 @@ class ContratController extends Controller
         return response()->json([...$contrat->fresh()->toArray(), 'email_envoye' => $emailEnvoye]);
     }
 
-    // enregistre un locataire qui occupe deja son logement avant l'application :
-    // formulaire court, pas de contrat PDF joint, email different (pas "bienvenue, nouveau contrat")
+    // Locataire qui occupait deja son logement avant l'application. Meme exigence d'identite
+    // qu'un nouveau locataire, et son bail doit etre signe dans tous les cas :
+    //  - "electronique" : il signe le bail a l'ecran a sa premiere connexion (espace bloque d'ici la)
+    //  - "papier"       : le bail papier deja signe a la main est scanne et joint, il fait foi
     public function storeExistant(Request $request)
     {
         abort_unless($this->peutGerer($request, 'create'), 403);
 
-        $data = $request->validate([
-            'preneur_nom'    => ['required', 'string', 'max:255'],
-            'preneur_prenom' => ['nullable', 'string', 'max:255'],
-            'preneur_email'  => ['required', 'email'],
-            'preneur_telephone' => ['nullable', 'string', 'max:255'],
+        $data = $request->validate($this->reglesIdentite() + [
             'logement_id'    => ['required', 'exists:logements,id'],
             'date_debut'     => ['required', 'date'],
             'date_fin'       => ['required', 'date', 'after:date_debut'],
             'montant_loyer'  => ['required', 'numeric', 'min:0'],
             'caution'        => ['nullable', 'numeric', 'min:0'],
             'jour_echeance'  => ['nullable', 'integer', 'between:1,31'],
+            'composition'    => ['nullable', 'string', 'max:255'],
+            'usage'          => ['nullable', 'string', 'max:100'],
+            'mode_signature' => ['required', 'in:electronique,papier'],
+            'bail_papier'    => ['required_if:mode_signature,papier', 'nullable', 'string', 'max:16000000', 'regex:#^data:(image/(jpeg|png|webp)|application/pdf);base64,#'],
+        ], $this->messagesIdentite() + [
+            'mode_signature.required' => 'Choisissez comment le bail est signé (électronique ou papier).',
+            'bail_papier.required_if' => 'Joignez le scan du bail papier signé.',
+            'bail_papier.regex'       => 'Le bail papier doit être un PDF ou une image (JPG, PNG, WEBP).',
+            'bail_papier.max'         => 'Le scan du bail est trop lourd (12 Mo maximum).',
         ]);
 
-        $this->verifierDoublon($data);
-        $this->verifierLogementLibre((int) $data['logement_id']);
-
         $plain = User::genererMotDePasse();
-        $nomComplet = trim(($data['preneur_prenom'] ?? '') . ' ' . $data['preneur_nom']);
-        $emailConnexion = User::genererEmailConnexion($nomComplet);
+        $papier = $data['mode_signature'] === 'papier';
 
-        $res = DB::transaction(function () use ($data, $plain, $nomComplet, $emailConnexion) {
-            $user = User::create([
-                'name'      => $nomComplet,
-                'email'     => $emailConnexion,
-                'telephone' => $data['preneur_telephone'] ?? null,
-                'password'  => Hash::make($plain),
-                'role'      => 'locataire',
-                'is_active' => true,
-            ]);
+        $contrat = $this->sousVerrou(function () use ($data, $plain, $request, $papier) {
+            $this->verifierDoublon($data);
+            $this->verifierLogementLibre((int) $data['logement_id']);
+            $contrat = $this->creerContrat($data, $plain, [
+                'deja_en_place'  => true,
+                'mode_signature' => $data['mode_signature'],
+            ], $request->user()->id);
 
-            $contrat = Contrat::create([
-                'logement_id'   => $data['logement_id'],
-                'user_id'       => $user->id,
-                'preneur_nom'   => $data['preneur_nom'],
-                'preneur_prenom'=> $data['preneur_prenom'] ?? null,
-                'preneur_email' => $data['preneur_email'],
-                'preneur_telephone' => $data['preneur_telephone'] ?? null,
-                'date_debut'    => $data['date_debut'],
-                'date_fin'      => $data['date_fin'],
-                'montant_loyer' => $data['montant_loyer'],
-                'caution'       => $data['caution'] ?? 0,
-                'jour_echeance' => $data['jour_echeance'] ?? 5,
-                'statut'        => 'actif',
-            ]);
-
-            Logement::where('id', $data['logement_id'])->update(['statut' => 'loue']);
-            return [$user, $contrat];
+            if ($papier) {
+                $decode = Document::decoderDataUrl($data['bail_papier']);
+                abort_if($decode === null, 422, 'Le fichier du bail papier est illisible.');
+                Document::enregistrer($contrat, 'bail_papier', $decode[0], $decode[1], $request->user()->id);
+            }
+            return $contrat;
         });
+        $emailConnexion = $contrat->locataire->email;
+
+        if (! $papier) {
+            $this->appliquerSignatureParDefaut($contrat, $request);
+        }
 
         $emailEnvoye = true;
         try {
-            Notification::route('mail', $data['preneur_email'])
-                ->notify(new BienvenueLocataire($nomComplet, $emailConnexion, $plain, null, dejaLocataire: true));
+            Notification::route('mail', $contrat->preneur_email)
+                ->notify(new BienvenueLocataire($contrat->nomComplet(), $emailConnexion, $plain, null, dejaLocataire: true, doitSigner: ! $papier));
         } catch (\Throwable $e) {
             $emailEnvoye = false;
-            Log::warning("Echec envoi email (locataire deja present) pour le contrat {$res[1]->id}: " . $e->getMessage());
+            Log::warning("Echec envoi email (locataire deja present) pour le contrat {$contrat->id}: " . $e->getMessage());
         }
 
         return response()->json([
-            'contrat'         => $res[1]->load('logement.immeuble'),
+            'contrat'         => $contrat->fresh()->load('logement.immeuble'),
             'email_connexion' => $emailConnexion,
             'mot_de_passe'    => $plain,
             'email_envoye'    => $emailEnvoye,
         ], 201);
+    }
+
+    // fichiers du dossier : pieces d'identite (personnel uniquement), bail papier et PDF
+    // signe (personnel + le locataire concerne)
+    public function documentFichier(Request $request, Contrat $contrat, string $type)
+    {
+        abort_unless(in_array($type, ['piece_recto', 'piece_verso', 'bail_papier', 'pdf_signe'], true), 404);
+        if (str_starts_with($type, 'piece_')) {
+            abort_unless($request->user()->isPersonnel(), 403);
+        } else {
+            $this->autoriserLecture($request, $contrat);
+        }
+        $doc = $contrat->document($type);
+        abort_if(! $doc, 404, 'Document introuvable.');
+
+        return response($doc->octets(), 200, [
+            'Content-Type'        => $doc->mime,
+            'Content-Disposition' => 'inline; filename="' . $type . '_contrat_' . $contrat->id . '"',
+            'X-Content-SHA256'    => $doc->sha256,
+            'Cache-Control'       => 'private, no-store',
+        ]);
+    }
+
+    // completer le dossier d'un ancien contrat (scan de piece manquant ou illisible)
+    public function ajouterDocument(Request $request, Contrat $contrat)
+    {
+        abort_unless($this->peutGerer($request, 'update') || $this->peutGerer($request, 'create'), 403);
+        $data = $request->validate([
+            'type'    => ['required', 'in:piece_recto,piece_verso,bail_papier'],
+            'fichier' => ['required', 'string', 'max:16000000', 'regex:#^data:(image/(jpeg|png|webp)|application/pdf);base64,#'],
+        ], ['fichier.regex' => 'Le fichier doit être une image (JPG, PNG, WEBP) ou un PDF.']);
+
+        if ($data['type'] === 'bail_papier') {
+            // un bail papier remplace la signature electronique : seulement si le locataire
+            // n'a pas deja signe a l'ecran (sinon le document signe ferait doublon)
+            abort_if($contrat->signature_preneur, 422, 'Ce contrat est déjà signé électroniquement.');
+        }
+
+        $decode = Document::decoderDataUrl($data['fichier']);
+        abort_if($decode === null, 422, 'Fichier illisible.');
+        $doc = Document::enregistrer($contrat, $data['type'], $decode[0], $decode[1], $request->user()->id);
+
+        if ($data['type'] === 'bail_papier') {
+            $contrat->update(['mode_signature' => 'papier']);
+        }
+
+        return response()->json(['id' => $doc->id, 'type' => $doc->type, 'sha256' => $doc->sha256], 201);
     }
 
     public function texte(Request $request, Contrat $contrat)
@@ -399,6 +597,8 @@ class ContratController extends Controller
         $civ = $contrat->preneur_civilite ?: 'Monsieur/Madame';
         $nom = trim(($contrat->preneur_prenom ?? '') . ' ' . ($contrat->preneur_nom ?? ''));
         if ($nom === '') $nom = '__________';
+        $identite = BailPdf::identite($contrat);
+        $identite = $identite !== '' ? ', ' . $identite : '';
 
         $adresseImm = $im?->adresse ?: ($im?->nom ?? '__________');
         $villeImm   = $im?->ville ?: 'Dakar';
@@ -434,7 +634,7 @@ D'une part,
 
 ET
 
-{$civ} {$nom}, ci-apres denomme le preneur,
+{$civ} {$nom}{$identite}, ci-apres denomme le preneur,
 D'autre part,
 
 Il a ete arrete et convenu ce qui suit :
@@ -530,13 +730,38 @@ TXT;
         return response()->json(['contrat_id' => $contrat->id, 'texte' => $texte]);
     }
 
+    // - bail papier : le scan signe, tel quel
+    // - entierement signe : le PDF fige au moment de la signature (genere une fois pour les
+    //   contrats signes avant cette version), jamais regenere a partir des donnees actuelles
+    // - sinon : un projet, avec filigrane "PROJET — NON SIGNE"
     public function pdf(Request $request, Contrat $contrat)
     {
         $this->autoriserLecture($request, $contrat);
-        $contrat->load('logement.immeuble');
-        $data = $this->construireDonneesBail($contrat);
+        $nom = 'contrat_' . $contrat->id;
 
-        return Pdf::loadView('contrats.bail', $data)->setPaper('a4')->stream('contrat_' . $contrat->id . '.pdf');
+        if ($contrat->mode_signature === 'papier' && ($scan = $contrat->document('bail_papier'))) {
+            return response($scan->octets(), 200, [
+                'Content-Type'        => $scan->mime,
+                'Content-Disposition' => 'inline; filename="' . $nom . '_papier"',
+                'Cache-Control'       => 'private, no-store',
+            ]);
+        }
+
+        if ($contrat->signature_bailleur && $contrat->signature_preneur) {
+            $doc = Signatures::figerContrat($contrat);
+            return response($doc->octets(), 200, [
+                'Content-Type'        => 'application/pdf',
+                'Content-Disposition' => 'inline; filename="' . $nom . '_signe.pdf"',
+                'X-Content-SHA256'    => $doc->sha256,
+                'Cache-Control'       => 'private, no-store',
+            ]);
+        }
+
+        return response(BailPdf::pdfContrat($contrat, true), 200, [
+            'Content-Type'        => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="' . $nom . '_projet.pdf"',
+            'Cache-Control'       => 'private, no-store',
+        ]);
     }
 
     public function resilier(Request $request, Contrat $contrat)
@@ -594,6 +819,13 @@ TXT;
                 Paiement::where('contrat_id', $contrat->id)->delete();
             }
             Media::where('mediable_type', Contrat::class)->where('mediable_id', $contrat->id)->delete();
+            // scans de pieces d'identite, bail papier, PDF signes : donnees personnelles a
+            // ne pas laisser orphelines en base
+            $avenantIds = Avenant::where('contrat_id', $contrat->id)->pluck('id');
+            Document::where('documentable_type', Contrat::class)->where('documentable_id', $contrat->id)->delete();
+            Document::where('documentable_type', Avenant::class)->whereIn('documentable_id', $avenantIds)->delete();
+            \App\Models\CodeSignature::where('signable_type', Contrat::class)->where('signable_id', $contrat->id)->delete();
+            \App\Models\CodeSignature::where('signable_type', Avenant::class)->whereIn('signable_id', $avenantIds)->delete();
             if ($contrat->logement_id) {
                 Logement::where('id', $contrat->logement_id)->where('statut', 'loue')->update(['statut' => 'disponible']);
             }
@@ -608,26 +840,46 @@ TXT;
         return response()->json(['message' => 'Contrat supprime.']);
     }
 
-    // garde le meme compte/login, juste date_fin (et loyer/caution si besoin) qui bougent
+    // Un contrat signe ne se modifie plus en silence : le renouvellement cree un AVENANT
+    // (nouvelle date de fin, loyer, caution), signe par l'agence puis par le locataire avec
+    // le meme parcours que le contrat. Il n'est applique au contrat qu'une fois signe.
     public function renouveler(Request $request, Contrat $contrat)
     {
         abort_unless($this->peutGerer($request, 'update'), 403);
-        abort_if($contrat->archived_at, 422, 'Ce contrat est archive.');
-        abort_unless($contrat->statut === 'actif', 422, 'Seul un contrat actif peut etre renouvele.');
+        abort_if($contrat->archived_at, 422, 'Ce contrat est archivé.');
+        abort_unless($contrat->statut === 'actif', 422, 'Seul un contrat actif peut être renouvelé.');
+        abort_unless($contrat->est_entierement_signe, 422, "Le contrat doit d'abord être signé par les deux parties avant d'être renouvelé.");
+        abort_if($contrat->avenantEnAttente(), 422, 'Un avenant est déjà en attente de signature pour ce contrat. Faites-le signer ou annulez-le.');
 
         $data = $request->validate([
             'date_fin'      => ['required', 'date', 'after:' . $contrat->date_fin->toDateString()],
             'montant_loyer' => ['nullable', 'numeric', 'min:0'],
             'caution'       => ['nullable', 'numeric', 'min:0'],
+        ], ['date_fin.after' => 'La nouvelle date de fin doit être après la date de fin actuelle.']);
+
+        $avenant = Avenant::create([
+            'contrat_id'        => $contrat->id,
+            'type'              => 'renouvellement',
+            'ancienne_date_fin' => $contrat->date_fin,
+            'nouvelle_date_fin' => $data['date_fin'],
+            'ancien_loyer'      => $contrat->montant_loyer,
+            'nouveau_loyer'     => $data['montant_loyer'] ?? $contrat->montant_loyer,
+            'ancienne_caution'  => $contrat->caution ?? 0,
+            'nouvelle_caution'  => $data['caution'] ?? $contrat->caution ?? 0,
+            'statut'            => 'en_attente',
+            'cree_par'          => $request->user()->id,
         ]);
 
-        $contrat->update([
-            'date_fin'      => $data['date_fin'],
-            'montant_loyer' => $data['montant_loyer'] ?? $contrat->montant_loyer,
-            'caution'       => $data['caution'] ?? $contrat->caution,
-        ]);
+        if ($defaut = SignatureAgence::actuelle()) {
+            $avenant->update([
+                'signature_bailleur' => $defaut->signature,
+                'signe_bailleur_le'  => now(),
+                'preuve_bailleur'    => Signatures::preuve($request, 'signature_par_defaut'),
+            ]);
+            AvenantController::inviterLocataire($avenant->fresh());
+        }
 
-        return response()->json($contrat->fresh());
+        return response()->json($avenant->fresh(), 201);
     }
 
     // regenere identifiant + mot de passe aleatoire, ne touche pas au contrat ni aux paiements.
@@ -643,6 +895,11 @@ TXT;
         $locataire = $contrat->locataire;
         abort_if(! $locataire, 404, "Ce contrat n'a pas de compte locataire associe.");
 
+        // le nouvel email de contact ne doit pas appartenir a un autre locataire
+        if (! empty($data['nouvel_email_contact'])) {
+            $this->verifierDoublon(['preneur_email' => $data['nouvel_email_contact']], $contrat->id);
+        }
+
         $plain = User::genererMotDePasse();
         $nom = trim(($contrat->preneur_prenom ?? '') . ' ' . ($contrat->preneur_nom ?? '')) ?: $locataire->name;
         $emailConnexion = User::genererEmailConnexion($nom, excludeUserId: $locataire->id);
@@ -650,8 +907,10 @@ TXT;
         DB::transaction(function () use ($contrat, $locataire, $plain, $emailConnexion, $data) {
             $locataire->update(['password' => Hash::make($plain), 'email' => $emailConnexion]);
             $locataire->tokens()->delete();
+            // l'ancien mot de passe provisoire ne doit plus jamais etre renvoye (il ne marche plus)
+            $contrat->update(['mot_de_passe_initial' => null]);
             if (! empty($data['nouvel_email_contact'])) {
-                $contrat->update(['preneur_email' => $data['nouvel_email_contact']]);
+                $contrat->update(['preneur_email' => Identite::email($data['nouvel_email_contact'])]);
             }
         });
 
@@ -676,91 +935,14 @@ TXT;
         ]);
     }
 
-    // ---------- Helpers ----------
-    // partage entre le PDF telechargeable et la piece jointe email ; suppose logement.immeuble deja charge
-    private function construireDonneesBail(Contrat $contrat): array
-    {
-        $l  = $contrat->logement;
-        $im = $l?->immeuble;
-
-        $nom = trim(($contrat->preneur_prenom ?? '') . ' ' . ($contrat->preneur_nom ?? ''));
-        if ($nom === '') $nom = '__________';
-        $loyer   = (int) round($contrat->montant_loyer);
-        $caution = (int) round($contrat->caution);
-
-        return [
-            'logo'           => public_path('logo-toursen.jpeg'),
-            'civ'            => $contrat->preneur_civilite ?: 'Monsieur/Madame',
-            'nom'            => $nom,
-            'villeImm'       => $im?->ville ?: 'Dakar',
-            'adresseImm'     => $im?->adresse ?: ($im?->nom ?? '__________'),
-            'etage'          => $this->labelEtage($l?->etage ?? 0),
-            'typeLog'        => $l?->type ? str_replace('_', ' ', $l->type) : 'logement',
-            'usage'          => $contrat->usage ?: 'domestique',
-            'compo'          => $contrat->composition ?: '__________',
-            'loyer'          => $loyer,
-            'loyerLettres'   => $this->enLettres($loyer),
-            'jourTxt'        => str_pad((string) (int) ($contrat->jour_echeance ?? 5), 2, '0', STR_PAD_LEFT),
-            'debut'          => $contrat->date_debut?->locale('fr')->translatedFormat('d F Y') ?? '__________',
-            'fin'            => $contrat->date_fin?->locale('fr')->translatedFormat('d F Y') ?? '__________',
-            'caution'        => $caution,
-            'cautionLettres' => $this->enLettres($caution),
-            'moisCaution'    => $loyer > 0 ? max(1, (int) round($caution / $loyer)) : 2,
-            'nbMois'         => ($contrat->date_debut && $contrat->date_fin) ? max(1, $contrat->date_debut->diffInMonths($contrat->date_fin)) : 12,
-            'signatureBailleur' => $contrat->signature_bailleur,
-            'signaturePreneur'  => $contrat->signature_preneur,
-        ];
-    }
-
+    // ---------- Helpers (implementation unique dans BailPdf) ----------
     private function labelEtage(int $e): string
     {
-        if ($e === 0) return 'rez-de-chaussee';
-        if ($e === 1) return '1er etage';
-        return $e . 'e etage';
+        return BailPdf::labelEtage($e);
     }
 
-    // Nombre entier -> lettres (francais), pour les montants
     private function enLettres(int $n): string
     {
-        if ($n === 0) return 'zero';
-        $unites = ['', 'un', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'huit', 'neuf',
-            'dix', 'onze', 'douze', 'treize', 'quatorze', 'quinze', 'seize', 'dix-sept', 'dix-huit', 'dix-neuf'];
-        $dizaines = ['', '', 'vingt', 'trente', 'quarante', 'cinquante', 'soixante', 'soixante', 'quatre-vingt', 'quatre-vingt'];
-
-        $convertirCent = function (int $c) use (&$convertirCent, $unites, $dizaines): string {
-            if ($c < 20) return $unites[$c];
-            if ($c < 100) {
-                $d = intdiv($c, 10); $u = $c % 10;
-                if ($d === 7 || $d === 9) {
-                    $base = $dizaines[$d];
-                    $reste = 10 + $u;
-                    return trim($base . '-' . $unites[$reste]);
-                }
-                $mot = $dizaines[$d];
-                if ($u === 1 && $d !== 8) return $mot . ' et un';
-                if ($u === 0) return ($d === 8) ? $mot . 's' : $mot;
-                return $mot . '-' . $unites[$u];
-            }
-            $cent = intdiv($c, 100); $reste = $c % 100;
-            $prefix = ($cent === 1) ? 'cent' : $unites[$cent] . ' cent';
-            if ($reste === 0) return ($cent > 1) ? $prefix . 's' : $prefix;
-            return $prefix . ' ' . $convertirCent($reste);
-        };
-
-        $parts = [];
-        $millions = intdiv($n, 1000000); $n %= 1000000;
-        $milliers = intdiv($n, 1000);     $n %= 1000;
-        $reste    = $n;
-
-        if ($millions > 0) {
-            $parts[] = ($millions === 1 ? 'un million' : $convertirCent($millions) . ' millions');
-        }
-        if ($milliers > 0) {
-            $parts[] = ($milliers === 1 ? 'mille' : $convertirCent($milliers) . ' mille');
-        }
-        if ($reste > 0) {
-            $parts[] = $convertirCent($reste);
-        }
-        return ucfirst(implode(' ', $parts));
+        return BailPdf::enLettres($n);
     }
 }

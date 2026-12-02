@@ -36,8 +36,12 @@ class EspaceLocataireController extends Controller
         $premierMois = $contrat->date_debut?->format('Y-m') === $periode;
         $paye = $premierMois || $paiements->contains(fn ($p) => $p->periode === $periode && $p->statut === 'paye');
 
+        // avenant signe par l'agence, en attente du locataire : bloque l'espace comme le contrat
+        $avenant = $contrat->avenantEnAttente();
+
         return response()->json([
             'contrat'      => $contrat,
+            'avenant_a_signer' => $avenant && $avenant->signature_bailleur ? $avenant : null,
             'paiements'    => $paiements,
             'periode'      => $periode,
             'paye_ce_mois' => $paye,

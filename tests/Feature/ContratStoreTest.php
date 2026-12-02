@@ -29,7 +29,7 @@ class ContratStoreTest extends TestCase
         $admin = User::factory()->create(['role' => 'super_admin']);
         $logement = $this->logementDisponible();
 
-        $res = $this->actingAs($admin)->postJson('/api/contrats', [
+        $res = $this->actingAs($admin)->postJson('/api/contrats', $this->identite([
             'preneur_nom' => 'Diallo',
             'preneur_prenom' => 'Awa',
             'preneur_email' => 'awa.diallo@example.com',
@@ -37,7 +37,7 @@ class ContratStoreTest extends TestCase
             'date_debut' => now()->toDateString(),
             'date_fin' => now()->addYear()->toDateString(),
             'montant_loyer' => 150000,
-        ]);
+        ]));
 
         $res->assertCreated();
         $this->assertDatabaseHas('logements', ['id' => $logement->id, 'statut' => 'loue']);
@@ -62,10 +62,11 @@ class ContratStoreTest extends TestCase
             'preneur_nom' => 'Ndiaye', 'preneur_prenom' => 'Fatou', 'preneur_email' => 'fatou1@example.com',
             'date_debut' => now()->toDateString(), 'date_fin' => now()->addYear()->toDateString(), 'montant_loyer' => 100000,
         ];
-        $r1 = $this->actingAs($admin)->postJson('/api/contrats', [...$base, 'logement_id' => $logA->id])->assertCreated();
-        $r2 = $this->actingAs($admin)->postJson('/api/contrats', [
-            ...$base, 'preneur_email' => 'fatou2@example.com', 'logement_id' => $logB->id,
-        ])->assertCreated();
+        // deux vraies homonymes : nees des annees differentes, sinon c'est un doublon
+        $r1 = $this->actingAs($admin)->postJson('/api/contrats', $this->identite([...$base, 'preneur_date_naissance' => '1990-05-05', 'logement_id' => $logA->id]))->assertCreated();
+        $r2 = $this->actingAs($admin)->postJson('/api/contrats', $this->identite([
+            ...$base, 'preneur_date_naissance' => '1985-05-05', 'preneur_email' => 'fatou2@example.com', 'logement_id' => $logB->id,
+        ]))->assertCreated();
 
         $this->assertNotSame($r1->json('email_connexion'), $r2->json('email_connexion'));
     }
@@ -75,12 +76,12 @@ class ContratStoreTest extends TestCase
         $locataire = User::factory()->create(['role' => 'locataire']);
         $logement = $this->logementDisponible();
 
-        $res = $this->actingAs($locataire)->postJson('/api/contrats', [
+        $res = $this->actingAs($locataire)->postJson('/api/contrats', $this->identite([
             'preneur_nom' => 'Diallo', 'preneur_email' => 'x@example.com',
             'logement_id' => $logement->id,
             'date_debut' => now()->toDateString(), 'date_fin' => now()->addYear()->toDateString(),
             'montant_loyer' => 100000,
-        ]);
+        ]));
 
         $res->assertForbidden();
     }

@@ -30,12 +30,12 @@ class SignatureAgenceTest extends TestCase
     {
         $admin = User::factory()->create(['role' => 'super_admin']);
         Notification::fake();
-        $res = $this->actingAs($admin)->postJson('/api/contrats', [
+        $res = $this->actingAs($admin)->postJson('/api/contrats', $this->identite([
             'preneur_nom' => 'Diallo', 'preneur_email' => 'a@example.com',
             'logement_id' => $this->logement()->id,
             'date_debut' => now()->toDateString(), 'date_fin' => now()->addYear()->toDateString(),
             'montant_loyer' => 100000,
-        ])->assertCreated();
+        ]))->assertCreated();
 
         $this->actingAs($admin)->postJson("/api/contrats/{$res->json('contrat.id')}/signer", [
             'role' => 'bailleur', 'signature' => self::FAUSSE_SIGNATURE, 'enregistrer_defaut' => true,
@@ -52,12 +52,12 @@ class SignatureAgenceTest extends TestCase
         $this->actingAs($admin)->putJson('/api/signature-agence', ['signature' => self::FAUSSE_SIGNATURE])->assertOk();
 
         Notification::fake();
-        $res = $this->actingAs($admin)->postJson('/api/contrats', [
+        $res = $this->actingAs($admin)->postJson('/api/contrats', $this->identite([
             'preneur_nom' => 'Ndiaye', 'preneur_email' => 'b@example.com',
             'logement_id' => $this->logement()->id,
             'date_debut' => now()->toDateString(), 'date_fin' => now()->addYear()->toDateString(),
             'montant_loyer' => 100000,
-        ]);
+        ]));
 
         $res->assertCreated();
         // signe cote bailleur des la creation, mais le mail attend la signature du preneur
@@ -66,9 +66,7 @@ class SignatureAgenceTest extends TestCase
         Notification::assertNothingSent();
 
         $locataire = Contrat::findOrFail($res->json('contrat.id'))->locataire()->first();
-        $suite = $this->actingAs($locataire)->postJson("/api/contrats/{$res->json('contrat.id')}/signer", [
-            'role' => 'preneur', 'signature' => self::FAUSSE_SIGNATURE,
-        ])->assertOk();
+        $suite = $this->signerCommePreneur($locataire, '/api/contrats', $res->json('contrat.id'), self::FAUSSE_SIGNATURE)->assertOk();
 
         $this->assertTrue($suite->json('email_envoye'));
         Notification::assertSentOnDemand(BienvenueLocataire::class);
@@ -83,12 +81,12 @@ class SignatureAgenceTest extends TestCase
         config(['queue.default' => 'database']);
 
         $admin = User::where('role', 'super_admin')->first() ?? User::factory()->create(['role' => 'super_admin']);
-        $res = $this->actingAs($admin)->postJson('/api/contrats', [
+        $res = $this->actingAs($admin)->postJson('/api/contrats', $this->identite([
             'preneur_nom' => 'Sarr', 'preneur_email' => 'sarr@example.com',
             'logement_id' => $this->logement()->id,
             'date_debut' => now()->toDateString(), 'date_fin' => now()->addYear()->toDateString(),
             'montant_loyer' => 100000,
-        ])->assertCreated();
+        ]))->assertCreated();
         $contratId = $res->json('contrat.id');
         $locataire = Contrat::find($contratId)->locataire()->first();
 
@@ -96,9 +94,7 @@ class SignatureAgenceTest extends TestCase
             'role' => 'bailleur', 'signature' => self::FAUSSE_SIGNATURE,
         ])->assertOk();
 
-        $suite = $this->actingAs($locataire)->postJson("/api/contrats/{$contratId}/signer", [
-            'role' => 'preneur', 'signature' => self::FAUSSE_SIGNATURE,
-        ]);
+        $suite = $this->signerCommePreneur($locataire, '/api/contrats', $contratId, self::FAUSSE_SIGNATURE);
 
         $suite->assertOk();
         $this->assertTrue($suite->json('email_envoye'));
@@ -109,12 +105,12 @@ class SignatureAgenceTest extends TestCase
     {
         $admin = User::factory()->create(['role' => 'super_admin']);
         Notification::fake();
-        $res = $this->actingAs($admin)->postJson('/api/contrats', [
+        $res = $this->actingAs($admin)->postJson('/api/contrats', $this->identite([
             'preneur_nom' => 'Fall', 'preneur_email' => 'c@example.com',
             'logement_id' => $this->logement()->id,
             'date_debut' => now()->toDateString(), 'date_fin' => now()->addYear()->toDateString(),
             'montant_loyer' => 100000,
-        ]);
+        ]));
 
         $res->assertCreated();
         $this->assertFalse($res->json('email_envoye'));

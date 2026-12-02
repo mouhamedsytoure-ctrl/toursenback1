@@ -23,13 +23,13 @@ class LocataireListTest extends TestCase
         ]);
 
         Notification::fake();
-        $res = $this->actingAs($admin)->postJson('/api/contrats', [
+        $res = $this->actingAs($admin)->postJson('/api/contrats', $this->identite([
             'preneur_nom' => 'Test', 'preneur_prenom' => 'Archive',
             'preneur_email' => 'test.archive@example.com',
             'logement_id' => $logement->id,
             'date_debut' => now()->toDateString(), 'date_fin' => now()->addYear()->toDateString(),
             'montant_loyer' => 150000,
-        ])->assertCreated();
+        ]))->assertCreated();
         $contratId = $res->json('contrat.id');
 
         $avant = $this->actingAs($admin)->getJson('/api/locataires');

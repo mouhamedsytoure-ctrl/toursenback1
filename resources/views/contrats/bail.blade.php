@@ -20,6 +20,7 @@
 </style>
 </head>
 <body>
+  @include("contrats._projet")
   <div class="logo"><img src="{{ $logo }}" alt="SITS SUARL"></div>
   <div class="entete">
     Rue 13x12 Médina, Dakar, Sénégal, Tel : 3388227328 / 775660377 e-mail :<br>
@@ -31,7 +32,7 @@
   <p><span class="b">SITS SUARL</span> représenté par <span class="b">Daouda Sikhou TIMERA</span>, ci-après dénommé, le bailleur,</p>
   <p><span class="b">D'une part,</span></p>
   <p><span class="b">ET</span></p>
-  <p>{{ $civ }} <span class="b">{{ $nom }}</span>, ci-après dénommé le preneur,</p>
+  <p>{{ $civ }} <span class="b">{{ $nom }}</span>@if(!empty($identite)), {{ $identite }}@endif, ci-après dénommé le preneur,</p>
   <p><span class="b">D'autre part,</span></p>
 
   <p>Il a été arrêté et convenu ce qui suit :</p>
@@ -101,5 +102,6 @@
       </td>
     </tr>
   </table>
+  @include("contrats._certificat")
 </body>
 </html>

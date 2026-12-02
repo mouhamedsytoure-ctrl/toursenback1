@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\AdminController;
+use App\Http\Controllers\Api\AvenantController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\LocataireController;
 use App\Http\Controllers\Api\TerrainController;
@@ -104,6 +105,19 @@ Route::middleware(['auth:sanctum', 'compte.actif'])->group(function () {
     Route::post('/contrats/{contrat}/reinitialiser-acces', [ContratController::class, 'reinitialiserAcces']);
     Route::post('/contrats/{contrat}/signer', [ContratController::class, 'signer']);
     Route::post('/contrats/{contrat}/envoyer-invitation-signature', [ContratController::class, 'envoyerInvitationSignature']);
+    // code a usage unique avant signature : limite pour empecher le spam d'emails
+    Route::post('/contrats/{contrat}/code-signature', [ContratController::class, 'codeSignature'])->middleware('throttle:6,1');
+    Route::post('/contrats/verifier-doublon', [ContratController::class, 'verifierDoublonSaisie'])->middleware('throttle:60,1');
+    Route::get('/contrats/{contrat}/documents/{type}', [ContratController::class, 'documentFichier']);
+    Route::post('/contrats/{contrat}/documents', [ContratController::class, 'ajouterDocument']);
+
+    // Avenants (renouvellement signe par les deux parties)
+    Route::get('/avenants/{avenant}/texte', [AvenantController::class, 'texte']);
+    Route::get('/avenants/{avenant}/pdf', [AvenantController::class, 'pdf']);
+    Route::post('/avenants/{avenant}/code-signature', [AvenantController::class, 'codeSignature'])->middleware('throttle:6,1');
+    Route::post('/avenants/{avenant}/signer', [AvenantController::class, 'signer']);
+    Route::post('/avenants/{avenant}/envoyer-invitation', [AvenantController::class, 'envoyerInvitation']);
+    Route::post('/avenants/{avenant}/annuler', [AvenantController::class, 'annuler']);
 
     Route::put('/profil', [ProfilController::class, 'update']);
 

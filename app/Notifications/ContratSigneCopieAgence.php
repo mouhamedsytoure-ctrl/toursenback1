@@ -17,6 +17,7 @@ class ContratSigneCopieAgence extends Notification implements ShouldQueue
     public function __construct(
         public string $nomLocataire,
         public string $contratPdf,
+        public string $document = 'contrat',
     ) {
     }
 
@@ -28,10 +29,10 @@ class ContratSigneCopieAgence extends Notification implements ShouldQueue
     public function toMail(object $notifiable): MailMessage
     {
         return (new MailMessage)
-            ->subject('Contrat signe — ' . $this->nomLocataire)
-            ->greeting('Contrat entierement signe')
-            ->line("Le contrat de {$this->nomLocataire} vient d'etre signe par les deux parties.")
-            ->line('Vous trouverez ci-joint le meme exemplaire que celui envoye au locataire.')
-            ->attachData(base64_decode($this->contratPdf), 'contrat.pdf', ['mime' => 'application/pdf']);
+            ->subject(ucfirst($this->document) . ' signe — ' . $this->nomLocataire)
+            ->greeting(ucfirst($this->document) . ' entierement signe')
+            ->line("Le {$this->document} de {$this->nomLocataire} vient d'etre signe par les deux parties.")
+            ->line('Vous trouverez ci-joint le meme exemplaire que celui envoye au locataire, avec son certificat de signature en derniere page.')
+            ->attachData(base64_decode($this->contratPdf), $this->document . '.pdf', ['mime' => 'application/pdf']);
     }
 }

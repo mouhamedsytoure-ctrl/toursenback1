@@ -32,13 +32,13 @@ class ContratDestroyTest extends TestCase
         ]);
 
         Notification::fake();
-        $res = $this->actingAs($admin)->postJson('/api/contrats', [
+        $res = $this->actingAs($admin)->postJson('/api/contrats', $this->identite([
             'preneur_nom' => 'Test', 'preneur_prenom' => 'Suppression',
             'preneur_email' => 'test.suppression@example.com',
             'logement_id' => $logement->id,
             'date_debut' => now()->toDateString(), 'date_fin' => now()->addYear()->toDateString(),
             'montant_loyer' => 150000,
-        ])->assertCreated();
+        ]))->assertCreated();
 
         return Contrat::findOrFail($res->json('contrat.id'));
     }
