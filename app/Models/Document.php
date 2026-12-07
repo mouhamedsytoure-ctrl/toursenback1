@@ -3,19 +3,34 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
+use Illuminate\Support\Facades\DB;
 
-// fichier stocke en base (base64) : scan de piece d'identite, bail papier, PDF signe fige
+// fichier stocke en base (scan de piece d'identite, bail papier, PDF signe fige).
+// En base plutot que sur disque : le disque Railway est efface a chaque deploiement.
+// Le contenu est decoupe en morceaux (table document_morceaux) pour que chaque requete
+// reste sous la limite max_allowed_packet de MySQL, quelle que soit sa configuration.
 class Document extends Model
 {
-    protected $fillable = ['documentable_type', 'documentable_id', 'type', 'mime', 'contenu', 'sha256', 'taille', 'ajoute_par'];
+    public const TAILLE_MORCEAU = 512 * 1024; // caracteres base64 par morceau
 
-    // jamais dans une reponse JSON par accident : servi uniquement par les routes dediees
-    protected $hidden = ['contenu'];
+    protected $fillable = ['documentable_type', 'documentable_id', 'type', 'mime', 'sha256', 'taille', 'ajoute_par'];
 
     public function documentable(): MorphTo
     {
         return $this->morphTo();
+    }
+
+    public function morceaux(): HasMany
+    {
+        return $this->hasMany(DocumentMorceau::class)->orderBy('ordre');
+    }
+
+    // contenu complet en base64 (piece jointe email, serialisable en JSON)
+    public function getContenuAttribute(): string
+    {
+        return $this->morceaux()->pluck('contenu')->implode('');
     }
 
     public function octets(): string
@@ -35,20 +50,33 @@ class Document extends Model
 
     public static function enregistrer(Model $parent, string $type, string $mime, string $octets, ?int $par = null): self
     {
-        // un seul document de chaque type par parent : un nouveau scan remplace l'ancien
-        static::where('documentable_type', $parent::class)
-            ->where('documentable_id', $parent->getKey())
-            ->where('type', $type)->delete();
+        return DB::transaction(function () use ($parent, $type, $mime, $octets, $par) {
+            // un seul document de chaque type par parent : un nouveau scan remplace l'ancien
+            static::where('documentable_type', $parent::class)
+                ->where('documentable_id', $parent->getKey())
+                ->where('type', $type)->get()->each->delete();
 
-        return static::create([
-            'documentable_type' => $parent::class,
-            'documentable_id'   => $parent->getKey(),
-            'type'              => $type,
-            'mime'              => $mime,
-            'contenu'           => base64_encode($octets),
-            'sha256'            => hash('sha256', $octets),
-            'taille'            => strlen($octets),
-            'ajoute_par'        => $par,
-        ]);
+            $doc = static::create([
+                'documentable_type' => $parent::class,
+                'documentable_id'   => $parent->getKey(),
+                'type'              => $type,
+                'mime'              => $mime,
+                'sha256'            => hash('sha256', $octets),
+                'taille'            => strlen($octets),
+                'ajoute_par'        => $par,
+            ]);
+
+            // une requete par morceau (pas d'insert groupe : il depasserait la limite)
+            foreach (str_split(base64_encode($octets), self::TAILLE_MORCEAU) as $i => $morceau) {
+                DocumentMorceau::create(['document_id' => $doc->id, 'ordre' => $i, 'contenu' => $morceau]);
+            }
+            return $doc;
+        });
+    }
+
+    protected static function booted(): void
+    {
+        // suppression d'un document = suppression de son contenu (meme sans cle etrangere active)
+        static::deleting(fn (Document $d) => DocumentMorceau::where('document_id', $d->id)->delete());
     }
 }

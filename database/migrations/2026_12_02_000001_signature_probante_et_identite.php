@@ -35,12 +35,22 @@ return new class extends Migration
             $table->morphs('documentable');
             $table->string('type', 40); // piece_recto | piece_verso | bail_papier | pdf_signe
             $table->string('mime', 100);
-            $table->longText('contenu'); // base64
             $table->char('sha256', 64);
             $table->unsignedInteger('taille');
             $table->foreignId('ajoute_par')->nullable()->constrained('users')->nullOnDelete();
             $table->timestamps();
             $table->index(['documentable_type', 'documentable_id', 'type']);
+        });
+
+        // contenu (base64) decoupe en morceaux de 512 Ko : chaque INSERT reste sous la limite
+        // max_allowed_packet de MySQL quelle que soit sa configuration (1 Mo par defaut sur
+        // certaines installations), meme pour une photo de piece de plusieurs Mo
+        Schema::create('document_morceaux', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('document_id')->constrained('documents')->cascadeOnDelete();
+            $table->unsignedSmallInteger('ordre');
+            $table->longText('contenu');
+            $table->unique(['document_id', 'ordre']);
         });
 
         // code a 6 chiffres envoye au locataire avant qu'il signe : prouve que c'est bien
@@ -100,6 +110,7 @@ return new class extends Migration
     {
         Schema::dropIfExists('avenants');
         Schema::dropIfExists('codes_signature');
+        Schema::dropIfExists('document_morceaux');
         Schema::dropIfExists('documents');
         Schema::table('contrats', function (Blueprint $table) {
             $table->dropIndex(['preneur_telephone_norm']);

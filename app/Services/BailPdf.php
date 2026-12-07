@@ -82,7 +82,15 @@ class BailPdf
     {
         $contrat->loadMissing('logement.immeuble');
         $donnees = self::donneesContrat($contrat) + ['projet' => $projet, 'certificat' => $certificat];
-        return Pdf::loadView('contrats.bail', $donnees)->setPaper('a4')->output();
+        return self::rendre('contrats.bail', $donnees);
+    }
+
+    // polices integrees en partie seulement (caracteres utilises) : PDF ~10x plus leger,
+    // ce qui compte pour le stockage en base et les pieces jointes email
+    private static function rendre(string $vue, array $donnees): string
+    {
+        return Pdf::loadView($vue, $donnees)->setPaper('a4')
+            ->setOption('isFontSubsettingEnabled', true)->output();
     }
 
     public static function donneesAvenant(Avenant $avenant): array
@@ -123,7 +131,7 @@ class BailPdf
     public static function pdfAvenant(Avenant $avenant, bool $projet, ?array $certificat = null): string
     {
         $donnees = self::donneesAvenant($avenant) + ['projet' => $projet, 'certificat' => $certificat];
-        return Pdf::loadView('contrats.avenant', $donnees)->setPaper('a4')->output();
+        return self::rendre('contrats.avenant', $donnees);
     }
 
     private static function fcfa(int $n): string

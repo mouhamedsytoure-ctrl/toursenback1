@@ -208,6 +208,24 @@ class SignatureProbanteTest extends TestCase
         $this->actingAs($c->locataire)->get("/api/contrats/{$c->id}/documents/piece_recto")->assertForbidden();
     }
 
+    // un gros fichier est decoupe en morceaux (limite max_allowed_packet de MySQL) et
+    // reconstitue a l'identique
+    public function test_un_gros_document_est_decoupe_et_reconstitue_a_lidentique(): void
+    {
+        $c = $this->contratSigneParAgence();
+        $octets = random_bytes(1_500_000);
+        $doc = Document::enregistrer($c, 'bail_papier', 'application/pdf', $octets);
+
+        $this->assertGreaterThanOrEqual(4, \App\Models\DocumentMorceau::where('document_id', $doc->id)->count());
+        $this->assertSame($octets, $doc->fresh()->octets());
+        $this->assertSame(hash('sha256', $octets), $doc->sha256);
+
+        // remplacer le document efface bien l'ancien contenu
+        Document::enregistrer($c, 'bail_papier', 'application/pdf', 'nouveau');
+        $this->assertSame(1, \App\Models\DocumentMorceau::whereIn('document_id', Document::where('type', 'bail_papier')->pluck('id'))->count());
+        $this->assertSame(0, \App\Models\DocumentMorceau::where('document_id', $doc->id)->count());
+    }
+
     public function test_le_contenu_des_documents_nest_jamais_dans_le_json_du_contrat(): void
     {
         $c = $this->contratSigneParAgence();
@@ -228,6 +246,7 @@ class SignatureProbanteTest extends TestCase
 
         $this->assertNull(Contrat::find($c->id));
         $this->assertSame(0, Document::count(), "les scans de pieces d'identite ne doivent pas rester orphelins");
+        $this->assertSame(0, \App\Models\DocumentMorceau::count());
         $this->assertSame(0, CodeSignature::count());
     }
 

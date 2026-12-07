@@ -615,8 +615,8 @@ class ContratController extends Controller
 
         $jour  = (int) ($contrat->jour_echeance ?? 5);
         $jourTxt = str_pad((string) $jour, 2, '0', STR_PAD_LEFT);
-        $debut = $contrat->date_debut?->translatedFormat('d F Y') ?? '__________';
-        $fin   = $contrat->date_fin?->translatedFormat('d F Y') ?? '__________';
+        $debut = $contrat->date_debut?->locale('fr')->translatedFormat('d F Y') ?? '__________';
+        $fin   = $contrat->date_fin?->locale('fr')->translatedFormat('d F Y') ?? '__________';
         $nbMois = ($contrat->date_debut && $contrat->date_fin)
             ? max(1, $contrat->date_debut->diffInMonths($contrat->date_fin)) : 12;
 
