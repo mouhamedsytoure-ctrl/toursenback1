@@ -449,7 +449,7 @@ class ContratController extends Controller
                 'preuve_bailleur'    => Signatures::preuve($request, 'agence'),
             ]);
 
-            if ($request->boolean('enregistrer_defaut')) {
+            if ($request->boolean('enregistrer_defaut') && $request->user()->isSuperAdmin()) {
                 SignatureAgence::enregistrer($data['signature'], $request->user()->name);
             }
         } else {

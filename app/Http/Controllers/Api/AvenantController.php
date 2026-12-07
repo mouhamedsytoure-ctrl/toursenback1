@@ -119,7 +119,7 @@ class AvenantController extends Controller
                 'signe_bailleur_le'  => now(),
                 'preuve_bailleur'    => Signatures::preuve($request, 'agence'),
             ]);
-            if ($request->boolean('enregistrer_defaut')) {
+            if ($request->boolean('enregistrer_defaut') && $request->user()->isSuperAdmin()) {
                 SignatureAgence::enregistrer($data['signature'], $request->user()->name);
             }
             self::inviterLocataire($avenant->fresh());

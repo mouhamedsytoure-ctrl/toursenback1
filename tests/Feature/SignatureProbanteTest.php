@@ -359,6 +359,47 @@ class SignatureProbanteTest extends TestCase
         $this->actingAs($intrus)->postJson("/api/avenants/{$a['id']}/code-signature")->assertForbidden();
     }
 
+    // ---------- signature de l'agence ----------
+
+    public function test_seul_le_super_admin_change_la_signature_de_lagence(): void
+    {
+        SignatureAgence::enregistrer(self::SIG, 'Patron');
+        $agent = User::factory()->create(['role' => 'admin']);
+        foreach (['contrats', 'locataires'] as $module) {
+            \App\Models\AdminPermission::create(['user_id' => $agent->id, 'module' => $module, 'can_view' => true, 'can_create' => true, 'can_update' => true, 'can_delete' => false]);
+        }
+        $autre = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR4nGNgYGD4z8DAwMDAAAAOAAEAXDy6YgAAAABJRU5ErkJggg==';
+
+        $this->actingAs($agent)->putJson('/api/signature-agence', ['signature' => $autre])->assertForbidden();
+        $this->actingAs($agent)->deleteJson('/api/signature-agence')->assertForbidden();
+        $this->assertSame(self::SIG, SignatureAgence::actuelle()->signature);
+
+        // la case "enregistrer par defaut" d'un agent est ignoree
+        $id = $this->actingAs($this->admin)->postJson('/api/contrats', $this->bail())->assertCreated()->json('contrat.id');
+        Contrat::find($id)->update(['signature_bailleur' => null]);
+        $this->actingAs($agent)->postJson("/api/contrats/{$id}/signer", ['role' => 'bailleur', 'signature' => $autre, 'enregistrer_defaut' => true])->assertOk();
+        $this->assertSame(self::SIG, SignatureAgence::actuelle()->signature);
+
+        $this->actingAs($this->admin)->putJson('/api/signature-agence', ['signature' => $autre])->assertOk();
+        $this->assertSame($autre, SignatureAgence::actuelle()->signature);
+    }
+
+    public function test_changer_la_signature_ne_touche_pas_aux_contrats_deja_signes(): void
+    {
+        $c = $this->contratEntierementSigne();
+        $shaAvant = Document::where('type', 'pdf_signe')->first()->sha256;
+        $autre = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR4nGNgYGD4z8DAwMDAAAAOAAEAXDy6YgAAAABJRU5ErkJggg==';
+
+        $this->actingAs($this->admin)->putJson('/api/signature-agence', ['signature' => $autre])->assertOk();
+
+        $this->assertSame(self::SIG, $c->fresh()->signature_bailleur);
+        $res = $this->actingAs($this->admin)->get("/api/contrats/{$c->id}/pdf")->assertOk();
+        $this->assertSame($shaAvant, $res->headers->get('X-Content-SHA256'));
+        // le prochain contrat prend la nouvelle signature
+        $nouveau = $this->actingAs($this->admin)->postJson('/api/contrats', $this->bail())->assertCreated();
+        $this->assertSame($autre, $nouveau->json('contrat.signature_bailleur'));
+    }
+
     // ---------- relances et emails ----------
 
     public function test_relance_automatique_apres_3_jours_puis_pas_avant_4_jours(): void
