@@ -69,6 +69,10 @@ Route::middleware(['auth:sanctum', 'compte.actif'])->group(function () {
     // Tableau de bord
     Route::get('/dashboard', [DashboardController::class, 'index']);
 
+    // Rapports (loyers payes / impayes, PDF)
+    Route::get('/rapports/loyers', [\App\Http\Controllers\Api\RapportController::class, 'loyers']);
+    Route::get('/rapports/loyers/pdf', [\App\Http\Controllers\Api\RapportController::class, 'loyersPdf']);
+
     // Terrains
     Route::get('/terrains', [TerrainController::class, 'index']);
     Route::post('/terrains', [TerrainController::class, 'store']);
