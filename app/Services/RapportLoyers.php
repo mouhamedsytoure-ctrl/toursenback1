@@ -31,7 +31,7 @@ class RapportLoyers
         return $etage === 0 ? 'RDC' : ($etage === 1 ? '1er' : $etage . 'e');
     }
 
-    public function generer(string $periode, ?int $immeubleId = null): array
+    public function generer(string $periode, ?int $immeubleId = null, bool $demo = false): array
     {
         $debut = Carbon::createFromFormat('Y-m-d', $periode . '-01')->startOfDay();
         $fin = $debut->copy()->endOfMonth();
@@ -66,6 +66,10 @@ class RapportLoyers
                     'reference'   => $logement->reference,
                     'type'        => self::TYPES[$logement->type] ?? $logement->type,
                 ];
+                if ($demo) {
+                    if ($logement->statut !== 'indisponible') $lignes[] = $base + $this->ligneDemo($logement, $periode);
+                    continue;
+                }
                 $liste = $contrats->get($logement->id, collect());
                 if ($liste->isEmpty()) {
                     if ($logement->statut === 'indisponible') continue;
@@ -114,7 +118,8 @@ class RapportLoyers
             'genere_le' => now()->timezone('Africa/Dakar')->format('d/m/Y à H:i'),
             'total'    => $this->stats($toutes, $immeubles->sum(fn ($i) => $i->logements->count())),
             'immeubles' => $blocs,
-            'annee'    => $this->annee((int) substr($periode, 0, 4), $logementIds->all()),
+            'annee'    => $demo ? $this->anneeDemo($periode, $toutes) : $this->annee((int) substr($periode, 0, 4), $logementIds->all()),
+            'demo'     => $demo,
         ];
     }
 
@@ -140,6 +145,45 @@ class RapportLoyers
             'nb_vacant'    => $compte('vacant'),
             'loyer_sans_contrat' => (float) $c->where('statut', 'sans_contrat')->sum('loyer'),
         ];
+    }
+
+    // ---- mode exemple : vrais logements, locataires et paiements FICTIFS, rien n'est lu
+    // ni ecrit dans les contrats / paiements. Tirage stable (meme mois = meme resultat).
+    private const PRENOMS = ['Awa', 'Moussa', 'Fatou', 'Ibrahima', 'Khady', 'Omar', 'Aminata', 'Cheikh', 'Mariama', 'Abdou', 'Coumba', 'Pape', 'Ndeye', 'Lamine', 'Aissatou', 'Modou'];
+    private const NOMS = ['Diop', 'Fall', 'Ndiaye', 'Sarr', 'Ba', 'Sy', 'Kane', 'Gueye', 'Diallo', 'Faye', 'Sow', 'Cisse', 'Mbaye', 'Thiam', 'Seck', 'Camara'];
+
+    private function ligneDemo(\App\Models\Logement $logement, string $periode): array
+    {
+        $h = crc32($periode . '-' . $logement->id);
+        $loyer = (float) $logement->loyer ?: 150000.0;
+        $tirage = $h % 100;
+        $statut = $tirage < 68 ? 'paye' : ($tirage < 80 ? 'partiel' : ($tirage < 96 ? 'impaye' : 'entree'));
+        $paye = $statut === 'paye' ? $loyer : ($statut === 'partiel' ? round($loyer * (0.3 + ($h % 5) / 10), -3) : 0.0);
+        $jour = 1 + ($h % 12);
+        return [
+            'contrat_id'    => -$logement->id,
+            'locataire'     => self::PRENOMS[$h % 16] . ' ' . self::NOMS[intdiv($h, 16) % 16] . ' (exemple)',
+            'telephone'     => '77 000 ' . str_pad((string) ($h % 100), 2, '0', STR_PAD_LEFT) . ' ' . str_pad((string) (intdiv($h, 100) % 100), 2, '0', STR_PAD_LEFT),
+            'loyer'         => $loyer,
+            'paye'          => $paye,
+            'reste'         => $statut === 'entree' ? 0.0 : max(0.0, $loyer - $paye),
+            'statut'        => $statut,
+            'mode'          => $paye > 0 ? ['wave', 'orange_money', 'especes'][$h % 3] : null,
+            'date_paiement' => $paye > 0 ? $periode . '-' . str_pad((string) $jour, 2, '0', STR_PAD_LEFT) : null,
+        ];
+    }
+
+    private function anneeDemo(string $periode, array $lignes): array
+    {
+        [$an, $mois] = array_map('intval', explode('-', $periode));
+        $base = (float) collect($lignes)->sum('loyer');
+        $res = [];
+        for ($m = 1; $m <= 12; $m++) {
+            $p = sprintf('%d-%02d', $an, $m);
+            $v = $m === $mois ? (float) collect($lignes)->sum('paye') : ($m < $mois ? round($base * (0.72 + (crc32($p) % 20) / 100), -3) : 0.0);
+            $res[] = ['periode' => $p, 'mois' => self::MOIS_COURTS[$m - 1], 'encaisse' => $v];
+        }
+        return $res;
     }
 
     // encaisse mois par mois sur l'annee, pour le graphique

@@ -97,6 +97,7 @@ Route::middleware(['auth:sanctum', 'compte.actif'])->group(function () {
     Route::post('/contrats/deja-present', [ContratController::class, 'storeExistant']);
     Route::get('/contrats/{contrat}/texte', [ContratController::class, 'texte']);
     Route::put('/contrats/{contrat}/resilier', [ContratController::class, 'resilier']);
+    Route::post('/contrats/{contrat}/depart', [ContratController::class, 'depart']);
     Route::put('/contrats/{contrat}/bloquer', [ContratController::class, 'bloquer']);
     Route::put('/contrats/{contrat}/archiver', [ContratController::class, 'archiver']);
     Route::delete('/contrats/{contrat}', [ContratController::class, 'destroy']);

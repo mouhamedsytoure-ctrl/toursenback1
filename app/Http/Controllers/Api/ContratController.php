@@ -234,6 +234,11 @@ class ContratController extends Controller
             // metadonnees seulement : le contenu (lourd) est servi par documentFichier()
             'documents' => fn ($q) => $q->select('id', 'documentable_type', 'documentable_id', 'type', 'mime', 'taille', 'sha256', 'created_at'),
         ]);
+        // historique complet du dossier, y compris apres le depart (contrat archive)
+        $contrat->setAttribute('reclamations', $contrat->user_id
+            ? Reclamation::where('user_id', $contrat->user_id)->latest()->get(['id', 'objet', 'description', 'statut', 'priorite', 'created_at', 'updated_at'])
+            : []);
+        $contrat->setAttribute('depart_par', $contrat->depart_enregistre_par ? User::find($contrat->depart_enregistre_par)?->name : null);
         return response()->json($contrat);
     }
 
@@ -764,6 +769,69 @@ TXT;
         ]);
     }
 
+    public const MOTIFS_DEPART = [
+        'depart_anticipe' => 'Départ anticipé (le locataire part avant la fin du bail)',
+        'fin_de_bail'     => 'Fin de bail',
+        'non_paiement'    => 'Résiliation pour loyers impayés',
+        'autre'           => 'Autre motif',
+    ];
+
+    // Depart d'un locataire, y compris avant la fin du bail : le contrat est resilie a la
+    // date reelle de depart puis archive avec tout son dossier (paiements, documents,
+    // reclamations, avenants), le logement redevient libre et le compte est ferme.
+    // Rien n'est supprime : le dossier reste consultable dans Contrats > Archivés.
+    public function depart(Request $request, Contrat $contrat)
+    {
+        abort_unless($this->peutGerer($request, 'update'), 403);
+        abort_if($contrat->archived_at !== null, 422, 'Ce contrat est déjà archivé.');
+
+        $data = $request->validate([
+            'date_depart'        => ['required', 'date', 'before_or_equal:today'],
+            'motif'              => ['required', 'in:' . implode(',', array_keys(self::MOTIFS_DEPART))],
+            'commentaire'        => ['nullable', 'string', 'max:2000'],
+            'caution_restituee'  => ['nullable', 'numeric', 'min:0'],
+        ], [
+            'date_depart.before_or_equal' => "La date de départ ne peut pas être dans le futur : enregistrez le départ le jour où le locataire quitte le logement.",
+        ]);
+        if ($contrat->date_debut && $data['date_depart'] < $contrat->date_debut->format('Y-m-d')) {
+            abort(422, "La date de départ est antérieure à l'entrée du locataire (" . $contrat->date_debut->format('d/m/Y') . ').');
+        }
+        if (isset($data['caution_restituee']) && (float) $data['caution_restituee'] > (float) $contrat->caution) {
+            abort(422, 'La caution rendue dépasse la caution versée (' . number_format((float) $contrat->caution, 0, ',', ' ') . ' F).');
+        }
+
+        DB::transaction(function () use ($contrat, $data, $request) {
+            $contrat->update([
+                'statut'                => 'resilie',
+                'date_depart'           => $data['date_depart'],
+                'motif_fin'             => self::MOTIFS_DEPART[$data['motif']],
+                'commentaire_depart'    => $data['commentaire'] ?? null,
+                'caution_restituee'     => $data['caution_restituee'] ?? null,
+                'depart_enregistre_par' => $request->user()->id,
+                'archived_at'           => now(),
+            ]);
+            // un avenant non signe n'a plus d'objet, et aucun code de signature ne doit rester valable
+            Avenant::where('contrat_id', $contrat->id)->where('statut', 'en_attente')->update(['statut' => 'annule']);
+            \App\Models\CodeSignature::where('signable_type', Contrat::class)->where('signable_id', $contrat->id)->delete();
+
+            $autreActif = Contrat::where('logement_id', $contrat->logement_id)->where('id', '!=', $contrat->id)
+                ->where('statut', 'actif')->whereNull('archived_at')->exists();
+            if (! $autreActif) {
+                Logement::where('id', $contrat->logement_id)->update(['statut' => 'disponible']);
+            }
+            // compte ferme seulement s'il n'a pas d'autre bail en cours (meme personne, autre logement)
+            $autreBail = Contrat::where('user_id', $contrat->user_id)->where('id', '!=', $contrat->id)
+                ->whereNull('archived_at')->whereIn('statut', ['actif', 'a_renouveler'])->exists();
+            if ($contrat->user_id && ! $autreBail) {
+                User::where('id', $contrat->user_id)->where('role', 'locataire')->update(['is_active' => false]);
+                DB::table('personal_access_tokens')->where('tokenable_type', User::class)
+                    ->where('tokenable_id', $contrat->user_id)->delete();
+            }
+        });
+
+        return response()->json($contrat->fresh());
+    }
+
     public function resilier(Request $request, Contrat $contrat)
     {
         abort_unless($this->peutGerer($request, 'update'), 403);
@@ -887,6 +955,7 @@ TXT;
     public function reinitialiserAcces(Request $request, Contrat $contrat)
     {
         abort_unless($request->user()->isSuperAdmin(), 403);
+        abort_if($contrat->archived_at !== null, 422, "Ce locataire est parti (contrat archivé) : son accès reste fermé.");
 
         $data = $request->validate([
             'nouvel_email_contact' => ['nullable', 'email'],

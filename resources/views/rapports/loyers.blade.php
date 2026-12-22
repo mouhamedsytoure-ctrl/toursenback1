@@ -45,6 +45,8 @@
   .bloc { page-break-inside: avoid; }
   .note { color: #6E7B74; font-size: 8px; margin-top: 4px; }
   .vide { color: #9aa39e; font-style: italic; }
+  .demo { background: #FBEFD9; color: #8a5a12; border: 1px solid #E9C98F; border-radius: 6px; padding: 7px 10px; margin-bottom: 12px; font-weight: bold; text-align: center; }
+  .filigrane { position: fixed; top: 40%; left: 0; right: 0; text-align: center; font-size: 90px; color: rgba(198,138,48,0.10); transform: rotate(-30deg); font-weight: bold; }
 </style>
 </head>
 <body>
@@ -58,6 +60,10 @@
   </td>
 </tr></table>
 <div class="bande"></div>
+@if (!empty($r['demo']))
+<div class="filigrane">EXEMPLE</div>
+<div class="demo">EXEMPLE — locataires et paiements fictifs, pour voir à quoi ressemble le rapport. Aucune donnée réelle.</div>
+@endif
 
 <table class="kpi"><tr>
   <td><div class="box"><div class="lab">Loyers attendus</div><div class="val">{{ $f($t['attendu']) }} F</div></div></td>

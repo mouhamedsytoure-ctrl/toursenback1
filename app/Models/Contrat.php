@@ -17,7 +17,7 @@ class Contrat extends Model
         'preneur_piece_type', 'preneur_piece_numero',
         'composition', 'usage',
         'date_debut', 'date_fin', 'montant_loyer', 'caution', 'jour_echeance',
-        'statut', 'est_bloque', 'motif_fin', 'archived_at', 'document',
+        'statut', 'est_bloque', 'motif_fin', 'date_depart', 'caution_restituee', 'commentaire_depart', 'depart_enregistre_par', 'archived_at', 'document',
         'signature_bailleur', 'signature_preneur', 'signe_bailleur_le', 'signe_preneur_le',
         'email_bienvenue_envoye_le', 'mot_de_passe_initial', 'email_invitation_envoye_le',
         'preneur_telephone_norm', 'preneur_piece_norm', 'preneur_piece_expiration',
@@ -33,6 +33,8 @@ class Contrat extends Model
     protected $casts = [
         'date_debut'                 => 'date',
         'date_fin'                   => 'date',
+        'date_depart'                => 'date',
+        'caution_restituee'          => 'decimal:2',
         'preneur_date_naissance'     => 'date',
         'archived_at'                => 'datetime',
         'montant_loyer'              => 'decimal:2',
